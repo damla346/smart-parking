@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from conftest import SIMDI, arac_sok, otopark_ekle, tarife_ekle
+from conftest import SIMDI, arac_sok, otopark_ekle, slot_bul, tarife_ekle
 from sqlalchemy import select
 
 from core.domain.tariffs import oturum_kapat
-from core.models import PaymentRow, SessionRow, SlotRow
+from core.models import PaymentRow, SessionRow, SlotRow, TariffRuleRow
 
 
 def test_tarifeler_kademe_sirasiyla_gelir(ortam) -> None:
@@ -127,3 +127,24 @@ def test_tarife_yoksa_409_ve_oturum_acik_kalir(ortam) -> None:
     db.expire_all()
     assert db.get(SessionRow, oturum.id).status == "open"
     assert db.scalars(select(PaymentRow)).all() == []
+
+
+def test_bozuk_tarifede_409_ve_oturum_acik_kalir(ortam) -> None:
+    """Kademe boşluğu çıkışı reddeder; ücret, ödeme ve slot değişmeden kalır."""
+    istemci, db, _ = ortam
+    lot = otopark_ekle(db, "Merkez", kat_sayisi=1, kat_basi_slot=1)
+    for baslangic, bitis in [(0, 30), (60, None)]:  # 30-60 arası boşluk
+        db.add(
+            TariffRuleRow(lot_id=lot.id, from_min=baslangic, to_min=bitis, price_per_min_cents=50)
+        )
+    oturum = arac_sok(db, lot, "K1-001", "35GHI789")
+    db.commit()
+
+    yanit = istemci.post("/tariffs/quote", params={"session_id": oturum.id})
+
+    assert yanit.status_code == 409
+    assert "boşluk" in yanit.json()["detail"]
+    db.expire_all()
+    assert db.get(SessionRow, oturum.id).status == "open"
+    assert db.scalars(select(PaymentRow)).all() == []
+    assert slot_bul(db, lot, "K1-001").status == "occupied"

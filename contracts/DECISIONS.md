@@ -64,3 +64,22 @@ Uygulama:
 - Gateway 409'u istemciye olduğu gibi iletir; kendi başına oturum kapatmaz.
 Bu karar önceki "eskisi otomatik kapanır" şablonunun yerine geçer; core'da uygulandı (PR #10).
 Yazan: Damla · Durum: doğrulanacak
+
+## 2026-12-14 · Kademe boşluğu: tarife reddedilir
+Varsayım: bir otoparkın tarife kademeleri **0. dakikadan başlayan kesintisiz bir zincir**
+olmalı: her kademe bir öncekinin bittiği dakikada başlar, yalnız sonuncusu açık uçlu
+(`to_min = NULL`) olabilir. Boşluk (0-30, 60-…), çakışma (0-60, 30-…) ya da ortada açık
+uçlu kademe varsa motor `GecersizTarife` fırlatır; `POST /tariffs/quote` → **409**,
+oturum açık kalır, ödeme yazılmaz, slot dolu kalır.
+Gerekçe: boşluktaki dakikaları sessizce ücretsiz saymak, yanlış girilmiş bir tarifeyi
+aylarca fark ettirmeden gelir kaybettirir; çıkışı reddetmek hatayı ilk araçta gösterir.
+Son kademe kapalı uçluysa (ör. yalnız 0-30) zincir geçerlidir, sonrası ücretsizdir.
+Not: `web/js/tariff.js` bu doğrulamayı yapmıyor; geçerli tarifelerde iki motor aynı
+kuruşu verir (altın dosya), yalnız bozuk tarifede ekran hata yerine bir tutar gösterir.
+Yazan: Damla · Durum: doğrulanacak
+
+## 2026-12-14 · Günlük tavan ücret: yok
+Varsayım: oturum ücretine **günlük ya da toplam tavan uygulanmaz**; gece tarifesi ve hafta
+sonu çarpanı da yok. Şartname yalnız "dakikalık kademeli ücret tarifesi" istiyor; uzun
+kalışlar zaten en ucuz açık uçlu kademeden (20 kr/dk) ücretlenir.
+Yazan: Damla · Durum: doğrulanacak

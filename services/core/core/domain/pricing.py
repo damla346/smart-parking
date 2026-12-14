@@ -16,6 +16,7 @@ import math
 from datetime import datetime
 
 from contracts.schemas.billing import FeeBreakdown, FeeLine, TariffRule
+from core.domain.errors import GecersizTarife
 
 
 def sure_dakika(giris: datetime, cikis: datetime) -> int:
@@ -27,6 +28,38 @@ def sure_dakika(giris: datetime, cikis: datetime) -> int:
     if saniye <= 0:
         return 0
     return math.ceil(saniye / 60)
+
+
+def kurallari_dogrula(kurallar: list[TariffRule]) -> list[TariffRule]:
+    """Kuralları `from_min`'e göre sıralar ve kesintisiz bir zincir olduklarını doğrular.
+
+    Kural (DECISIONS.md · 2026-12-14 · Kademe boşluğu): kademeler 0. dakikadan başlar,
+    her kademe bir öncekinin bittiği dakikada başlar, yalnız sonuncusu açık uçlu
+    (`to_min=None`) olabilir. Boşluk, çakışma ya da ortada açık uçlu kademe varsa
+    `GecersizTarife` fırlatılır — bazı dakikaların sessizce ücretsiz (boşluk) ya da
+    iki kez (çakışma) sayılmasındansa çıkışın reddedilmesi tercih edildi.
+
+    Boş liste geçerlidir; "tarife tanımlı değil" durumunu çağıran taraf ele alır.
+    """
+    sirali = sorted(kurallar, key=lambda k: k.from_min)
+    beklenen = 0
+    for sira, kural in enumerate(sirali):
+        if kural.from_min != beklenen:
+            neden = "boşluk" if kural.from_min > beklenen else "çakışma"
+            raise GecersizTarife(
+                f"Tarife kademelerinde {neden}: {beklenen}. dakikadan sonra "
+                f"{kural.from_min}. dakikada başlayan kademe var"
+            )
+        if kural.to_min is None:
+            if sira != len(sirali) - 1:
+                raise GecersizTarife(f"Açık uçlu kademe ({kural.from_min}+) son kademe değil")
+            break
+        if kural.to_min <= kural.from_min:
+            raise GecersizTarife(
+                f"Kademe sonu başından büyük olmalı: {kural.from_min}-{kural.to_min}"
+            )
+        beklenen = kural.to_min
+    return sirali
 
 
 def hesapla_ucret(
@@ -46,6 +79,7 @@ def hesapla_ucret(
     94 dakikalık oturum → (94-30) * 50 = 3200 kuruş.
     """
     dakika = sure_dakika(giris, cikis)
+    sirali = kurallari_dogrula(kurallar)  # 0 dakikalık oturumda da bozuk tarife fark edilsin
     if dakika == 0 or not kurallar:
         return FeeBreakdown(
             session_id=session_id, plate=plate, duration_min=dakika, total_cents=0, lines=[]
@@ -54,7 +88,7 @@ def hesapla_ucret(
     satirlar: list[FeeLine] = []
     toplam = 0
 
-    for kural in sorted(kurallar, key=lambda k: k.from_min):
+    for kural in sirali:
         if dakika <= kural.from_min:
             break  # bu kademeye hiç girilmemiş
         ust = dakika if kural.to_min is None else min(dakika, kural.to_min)
@@ -82,7 +116,6 @@ def hesapla_ucret(
     )
 
 
-# TODO(Damla): tartışılacak uç durumlar — karara bağlanınca DECISIONS.md'ye yaz
-#   - Kademeler arasında boşluk varsa (0-30, 60-120) aradaki dakikalar ne olacak?
-#   - Günlük tavan ücret (max_daily_cents) olacak mı?
-#   - Gece tarifesi / hafta sonu çarpanı şartnamede yok, kapsam dışı tutulabilir.
+# Karara bağlanan uç durumlar (contracts/DECISIONS.md · 2026-12-14):
+#   - Kademe boşluğu / çakışması → GecersizTarife (yukarıda kurallari_dogrula).
+#   - Günlük tavan ücret yok; gece tarifesi ve hafta sonu çarpanı yok — kapsam dışı.
