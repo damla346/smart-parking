@@ -49,7 +49,18 @@ döndürdüğünü kilitleyen bir test olmadan kopya tutulmaz — alternatifi
 boşluğu halen açık; iki motor ayrışırsa ekranla veritabanı farklı toplam gösterir.
 Yazan: Damla · Durum: doğrulanacak
 
-## ŞABLON · Mükerrer giriş (henüz karara bağlanmadı)
-Varsayım: aynı plaka açık oturumu varken tekrar giriş yaparsa eskisi otomatik kapanır
-ve ücreti hesaplanır.
-Yazan: — · Durum: doğrulanacak
+## 2026-11-09 · Mükerrer giriş: reddedilir
+Varsayım: açık oturumu olan bir plaka — hangi otoparkta olursa olsun — tekrar giriş
+yaparsa **giriş reddedilir**: `POST /sessions` → **409** `"Plaka zaten içeride: <plaka>"`.
+Mevcut oturuma dokunulmaz, slot tüketilmez, olay yayınlanmaz.
+Gerekçe: ikinci okuma çoğunlukla ANPR'ın aynı aracı iki kez görmesidir (kapıda
+bekleme, tekrar okuma). Eski oturumu otomatik kapatmak araç hâlâ içerideyken ücret
+keser ve slotu boş gösterir; reddetmek ise hiçbir veriyi bozmaz, kapıdaki görevli
+gerçek bir hatayı elle çözer.
+Uygulama:
+- Plaka karşılaştırmadan önce boşluksuz büyük harfe çevrilir (`01 abc 123` = `01ABC123`).
+- DB'de kısmi unique index `uq_session_open_plate` (plate WHERE status='open'):
+  aynı anda gelen iki istekten yalnız biri geçer (migration `a3c1f0e2b7d4`).
+- Gateway 409'u istemciye olduğu gibi iletir; kendi başına oturum kapatmaz.
+Bu karar önceki "eskisi otomatik kapanır" şablonunun yerine geçer; core'da uygulandı (PR #10).
+Yazan: Damla · Durum: doğrulanacak
