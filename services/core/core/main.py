@@ -7,7 +7,7 @@ Frontend bu servisi hiç görmez (YOL_HARITASI.md §2).
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from core.api import lots, sessions, tariffs
+from core.api import lots, reports, sessions, tariffs
 from core.domain.errors import Bulunamadi, Cakisma
 
 app = FastAPI(title="Smart Parking Core", version="0.1.0")
@@ -15,6 +15,7 @@ app = FastAPI(title="Smart Parking Core", version="0.1.0")
 app.include_router(lots.router)
 app.include_router(sessions.router)
 app.include_router(tariffs.router)
+app.include_router(reports.router)
 
 
 @app.exception_handler(Bulunamadi)
