@@ -16,18 +16,22 @@ from contracts.schemas.events import (
     WsEnvelope,
 )
 from contracts.schemas.lot import Floor, Lot, Slot, SlotStatus, SlotType
+from contracts.schemas.report import DailyRevenue, HourlyOccupancy, ReportSummary
 from contracts.schemas.session import PlateRead, Session, SessionStatus
 
 __all__ = [
     "AnprReadFailed",
+    "DailyRevenue",
     "FeeBreakdown",
     "FeeLine",
     "Floor",
     "FloorOccupancy",
+    "HourlyOccupancy",
     "Lot",
     "LotOccupancy",
     "Payment",
     "PlateRead",
+    "ReportSummary",
     "Session",
     "SessionClosed",
     "SessionStarted",
