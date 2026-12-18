@@ -42,12 +42,18 @@ Projemiz gevşek bağlı (loosely-coupled), bağımsız çalışılabilir üçl�
 ### 4. Giriş-Çıkış Oturum Kayıtları (Session Logs)
 * Gerçekleşen tüm araç hareketlerini listeler.
 * Anlık plaka ve slot kodu arama filtresi.
-* Açık (park halinde) / Kapalı oturum filtreleme.
+* Açık (park halinde) / Kapalı oturum filtreleme ve boş durum yönlendirmesi.
 * Tek tıkla **CSV Olarak İndir** özelliği.
 
-### 5. Modern ve Ferah Tasarım Sistemi
-* Göz yormayan, aydınlık ve ferah **"Toz Pembe & Rose"** kurumsal renk paleti (`#fff0f5`, `#1e1b4b`, `#f43f5e`, `#10b981`).
-* Düzenli kart mimarisi ve yüksek okunabilirlikli tipografi.
+### 5. Raporlar Ekranı (Gelir, Ortalama Süre ve Saatlik Doluluk)
+* Gateway üzerinden `GET /reports/summary?lot_id=1&from=&to=&utc_offset_min=180` ucuyla beslenir (gateway kapalıysa veya uç henüz açık değilse yerel simülasyon verisine geçip durumu belirtir).
+* Tarih aralığı seçimi (varsayılan son 7 gün, en fazla 31 gün) ve hazır dönem butonları (Son 7 Gün, Son 30 Gün, 3–10 Kasım Demo Verisi).
+* Toplam gelir, kapanan oturum sayısı, ortalama kalış süresi, en yoğun saat, günlük gelir çubuk grafiği/tablosu ve 24 saatlik ortalama doluluk grafiği.
+
+### 6. Responsive Tasarım ve Hata/Boş Durum Yönetimi
+* Göz yormayan, aydınlık **"Toz Pembe & Rose"** renk paleti (`#fff0f5`, `#1e1b4b`, `#f43f5e`, `#10b981`).
+* 375 px mobil ve tablet ekranlarda yatay taşma olmadan çalışan duyarlı düzen.
+* Gateway kesintilerinde üst bağlantı uyarı şeridi, HTTP 404/409/422 sunucu retlerinde anlaşılır hata mesajları ve tüm sekmelerde boş durum ekranları.
 
 ---
 

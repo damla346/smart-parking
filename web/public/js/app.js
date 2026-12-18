@@ -14,6 +14,9 @@
   let sessionSearchQuery = '';
   let sessionStatusFilter = 'all';
   let appStarted = false;
+  let bannerDismissed = false;
+  let lastKnownConnStatus = null;
+  let reportLoadedOnce = false;
 
   function startApp() {
     if (appStarted) return;
@@ -21,14 +24,17 @@
 
     initClock();
     initTabs();
+    initConnectionBanner();
     initDashboardControls();
     initSimulationToggle();
     initFloorPlanControls();
     initAnprControls();
     initTariffSimulator();
     initSessionsControls();
+    initReportsControls();
     initModals();
     updateConnectionBadge();
+    updateConnectionBanner();
 
     // Store değişikliklerini dinle
     if (window.ParkingStore && typeof window.ParkingStore.subscribe === 'function') {
@@ -71,6 +77,71 @@
     }
     update();
     setInterval(update, 1000);
+  }
+
+  function initConnectionBanner() {
+    const retryBtn = document.getElementById('btn-retry-connection');
+    const dismissBtn = document.getElementById('btn-dismiss-banner');
+
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => {
+        if (window.ParkingStore && typeof window.ParkingStore.reconnectNow === 'function') {
+          window.ParkingStore.reconnectNow();
+          showToast('Gateway bağlantısı yeniden deneniyor...', 'info');
+        }
+      });
+    }
+
+    if (dismissBtn) {
+      dismissBtn.addEventListener('click', () => {
+        bannerDismissed = true;
+        const banner = document.getElementById('connection-alert-banner');
+        if (banner) banner.classList.add('hidden');
+      });
+    }
+  }
+
+  function updateConnectionBanner(payload) {
+    const banner = document.getElementById('connection-alert-banner');
+    const iconEl = document.getElementById('connection-banner-icon');
+    const textEl = document.getElementById('connection-banner-text');
+    const retryBtn = document.getElementById('btn-retry-connection');
+    if (!banner || !textEl) return;
+
+    const status = payload ? payload.status : (window.ParkingStore ? window.ParkingStore.connectionStatus : 'simulated');
+
+    // Canlı bağlantı kopup simülasyona düştüyse kapatılmış olsa bile uyarıyı yeniden aç
+    if (lastKnownConnStatus && lastKnownConnStatus.startsWith('connected_') && status === 'simulated') {
+      bannerDismissed = false;
+      showToast('Gateway bağlantısı kesildi, yerel simülasyon moduna geçildi.', 'danger');
+    }
+    lastKnownConnStatus = status;
+
+    if (status === 'connected_gateway' || status === 'connected_mock') {
+      banner.classList.add('hidden');
+      bannerDismissed = false;
+      return;
+    }
+
+    if (bannerDismissed) {
+      banner.classList.add('hidden');
+      return;
+    }
+
+    banner.classList.remove('hidden', 'banner-warning', 'banner-offline');
+
+    if (status === 'waiting_gateway' || status === 'waiting_mock') {
+      banner.classList.add('banner-warning');
+      if (iconEl) iconEl.textContent = '⏳';
+      const port = status.includes('gateway') ? '8000' : '8100';
+      textEl.innerHTML = `<strong>Gateway (${port}) bağlı, veri bekleniyor.</strong> Canlı yayın akışı geldiğinde ekran otomatik güncellenecek.`;
+      if (retryBtn) retryBtn.classList.add('hidden');
+    } else {
+      banner.classList.add('banner-offline');
+      if (iconEl) iconEl.textContent = '⚠️';
+      textEl.innerHTML = `<strong>Gateway kapalı veya ulaşılamıyor.</strong> Şu an yerel simülasyon modundasınız; gerçek kayıtlar için gateway servisinin (port 8000) açık olması gerekir.`;
+      if (retryBtn) retryBtn.classList.remove('hidden');
+    }
   }
 
   function initDashboardControls() {
@@ -143,6 +214,11 @@
       renderSessionsTable();
     }
     if (tabId === 'tariffs') updateTariffSimulation();
+    if (tabId === 'reports') {
+      if (!reportLoadedOnce || (window.ParkingStore && window.ParkingStore.isConnected())) {
+        loadReport();
+      }
+    }
   }
 
   /* ==========================================================================
@@ -200,26 +276,53 @@
 
     const logs = window.ParkingStore.cameraLogs.slice(0, 5);
     if (logs.length === 0) {
-      container.innerHTML = '<div class="text-muted p-3 text-center">Henüz kamera kaydı oluşmadı.</div>';
+      container.innerHTML = `
+        <div class="empty-state compact">
+          <div class="empty-state-title">Henüz kamera kaydı yok</div>
+          <p class="empty-state-desc">Araç giriş veya çıkışı gerçekleştiğinde son okumalar burada listelenir.</p>
+        </div>
+      `;
       return;
     }
 
     container.innerHTML = logs
       .map((log) => {
         const isEntry = log.type === 'entry';
+        const isError = log.type === 'error';
         const saat = new Date(log.timestamp).toLocaleTimeString('tr-TR');
+
+        let icon = '📤';
+        let statusLabel = log.feeTL !== null && log.feeTL !== undefined ? `Çıkış (${log.feeTL} ₺)` : 'Çıkış Yaptı';
+        let statusColor = '#e11d48';
+
+        if (isEntry) {
+          icon = '📥';
+          statusLabel = 'Giriş Yaptı';
+          statusColor = '#059669';
+        } else if (isError) {
+          icon = '⚠️';
+          statusLabel = 'Okuma Hatası';
+          statusColor = '#d97706';
+        }
+
+        const plateHtml = isError
+          ? '<span style="font-family:monospace; font-size:12px; font-weight:700; color:#e11d48;">OKUNAMADI</span>'
+          : log.plate && log.plate !== '—'
+            ? window.ANPR.renderPlateBadge(log.plate, { size: 'sm' })
+            : '<span style="font-family:monospace; color:#94a3b8;">—</span>';
+
         return `
-        <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid #f1f5f9;">
-          <div style="display:flex; align-items:center; gap:10px;">
-            <span style="font-size:18px;">${isEntry ? '📥' : '📤'}</span>
-            <div>
-              ${window.ANPR.renderPlateBadge(log.plate, { size: 'sm' })}
-              <span style="font-size:11px; color:#64748b; margin-left:6px;">Slot: <strong>${log.slotCode}</strong></span>
+        <div class="recent-log-item">
+          <div class="recent-log-left">
+            <span style="font-size:18px;">${icon}</span>
+            <div class="recent-log-plate-wrap">
+              ${plateHtml}
+              <span class="recent-log-slot">Slot: <strong>${log.slotCode || '—'}</strong></span>
             </div>
           </div>
-          <div style="text-align:right;">
-            <div style="font-size:11px; font-weight:600; color:${isEntry ? '#059669' : '#e11d48'};">
-              ${isEntry ? 'Giriş Yaptı' : `Çıkış (${log.feeTL || '0.00'} ₺)`}
+          <div class="recent-log-right">
+            <div style="font-size:11px; font-weight:600; color:${statusColor};">
+              ${statusLabel}
             </div>
             <div style="font-size:10px; color:#64748b;">${saat}</div>
           </div>
@@ -255,15 +358,32 @@
         renderFloorPlan();
       });
     });
+
+    const resetFilterBtn = document.getElementById('btn-reset-slot-filter');
+    if (resetFilterBtn) {
+      resetFilterBtn.addEventListener('click', () => {
+        activeSlotFilter = 'all';
+        filterBtns.forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
+        renderFloorPlan();
+      });
+    }
   }
 
   function renderFloorPlan() {
     const containerTop = document.getElementById('slots-row-top');
     const containerBottom = document.getElementById('slots-row-bottom');
+    const laneDivider = document.querySelector('.driving-lane-divider');
+    const emptyState = document.getElementById('floorplan-empty-state');
     if (!containerTop || !containerBottom) return;
 
     const floor = window.ParkingStore.floors.find((f) => f.level === selectedFloorLevel);
     if (!floor) return;
+
+    // "Tüm Slotlar (N)" etiketini gerçek slot sayısıyla güncelle
+    const allFilterBtn = document.querySelector('.filter-btn[data-filter="all"]');
+    if (allFilterBtn) {
+      allFilterBtn.textContent = `Tüm Slotlar (${floor.slots.length})`;
+    }
 
     // Filtre uygula
     let filteredSlots = floor.slots;
@@ -275,12 +395,22 @@
       filteredSlots = floor.slots.filter((s) => s.type === activeSlotFilter);
     }
 
-    // İki sıraya böl (üst sıra 1-20, alt sıra 21-40 gibi)
-    const topSlots = filteredSlots.filter((_, idx) => idx % 2 === 0);
-    const bottomSlots = filteredSlots.filter((_, idx) => idx % 2 === 1);
+    if (filteredSlots.length === 0) {
+      containerTop.innerHTML = '';
+      containerBottom.innerHTML = '';
+      if (laneDivider) laneDivider.classList.add('hidden');
+      if (emptyState) emptyState.classList.remove('hidden');
+    } else {
+      if (laneDivider) laneDivider.classList.remove('hidden');
+      if (emptyState) emptyState.classList.add('hidden');
 
-    containerTop.innerHTML = topSlots.map((s) => renderSlotCard(s)).join('');
-    containerBottom.innerHTML = bottomSlots.map((s) => renderSlotCard(s)).join('');
+      // İki sıraya böl
+      const topSlots = filteredSlots.filter((_, idx) => idx % 2 === 0);
+      const bottomSlots = filteredSlots.filter((_, idx) => idx % 2 === 1);
+
+      containerTop.innerHTML = topSlots.map((s) => renderSlotCard(s)).join('');
+      containerBottom.innerHTML = bottomSlots.map((s) => renderSlotCard(s)).join('');
+    }
 
     // Kat başlığı ve doluluk özeti
     const occupiedCount = floor.slots.filter((s) => s.status === 'occupied').length;
@@ -357,19 +487,23 @@
         const val = e.target.value.toUpperCase();
         inputPlate.value = val;
         platePreview.innerHTML = window.ANPR.renderPlateBadge(val || '34ABC123', { size: 'lg' });
+        clearAnprError();
       });
     }
 
     // Rastgele Giriş
     if (btnRandomEntry) {
       btnRandomEntry.addEventListener('click', async () => {
+        clearAnprError();
         try {
           btnRandomEntry.disabled = true;
           const result = await window.ParkingStore.simulateRandomEntry();
           updateCameraPreview(result.slot.plate, 'entry', result.slot.code);
           showToast(`Plaka Tanındı: ${window.ANPR.formatPlaka(result.slot.plate)} ➔ Slot: ${result.slot.code}`, 'success');
         } catch (err) {
-          showToast(err.message, 'danger');
+          const msg = formatRequestError(err);
+          showAnprError(msg);
+          showToast(msg, 'danger');
         } finally {
           btnRandomEntry.disabled = false;
         }
@@ -379,13 +513,16 @@
     // Rastgele Çıkış
     if (btnRandomExit) {
       btnRandomExit.addEventListener('click', async () => {
+        clearAnprError();
         try {
           btnRandomExit.disabled = true;
           const breakdown = await window.ParkingStore.simulateRandomExit();
           updateCameraPreview(breakdown.plate, 'exit', breakdown.slot_code);
           openReceiptModal(breakdown);
         } catch (err) {
-          showToast(err.message, 'danger');
+          const msg = formatRequestError(err);
+          showAnprError(msg);
+          showToast(msg, 'danger');
         } finally {
           btnRandomExit.disabled = false;
         }
@@ -395,9 +532,12 @@
     // Manuel Giriş (REST POST /entry)
     if (btnManualEntry && inputPlate) {
       btnManualEntry.addEventListener('click', async () => {
+        clearAnprError();
         const plaka = inputPlate.value.trim();
         if (!plaka) {
-          showToast('Lütfen önce bir plaka yazın!', 'danger');
+          const msg = 'Lütfen önce bir plaka yazın.';
+          showAnprError(msg);
+          showToast(msg, 'danger');
           return;
         }
         try {
@@ -407,7 +547,9 @@
           updateCameraPreview(result.slot.plate, 'entry', result.slot.code);
           showToast(`Giriş Başarılı: ${window.ANPR.formatPlaka(result.slot.plate)} ➔ Slot: ${result.slot.code}`, 'success');
         } catch (err) {
-          showToast(err.message, 'danger');
+          const msg = formatRequestError(err);
+          showAnprError(msg);
+          showToast(msg, 'danger');
         } finally {
           btnManualEntry.disabled = false;
         }
@@ -417,9 +559,12 @@
     // Manuel Çıkış (REST POST /exit)
     if (btnManualExit && inputPlate) {
       btnManualExit.addEventListener('click', async () => {
+        clearAnprError();
         const plaka = inputPlate.value.trim();
         if (!plaka) {
-          showToast('Lütfen önce bir plaka yazın!', 'danger');
+          const msg = 'Lütfen önce bir plaka yazın.';
+          showAnprError(msg);
+          showToast(msg, 'danger');
           return;
         }
         try {
@@ -429,7 +574,9 @@
           updateCameraPreview(breakdown.plate, 'exit', breakdown.slot_code);
           openReceiptModal(breakdown);
         } catch (err) {
-          showToast(err.message, 'danger');
+          const msg = formatRequestError(err);
+          showAnprError(msg);
+          showToast(msg, 'danger');
         } finally {
           btnManualExit.disabled = false;
         }
@@ -495,7 +642,16 @@
 
     const logs = window.ParkingStore.cameraLogs;
     if (logs.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted p-4">Henüz kamera olayı kaydedilmedi.</td></tr>';
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="5">
+            <div class="empty-state compact">
+              <div class="empty-state-title">Henüz kamera olayı kaydedilmedi</div>
+              <p class="empty-state-desc">Giriş, çıkış veya okuma hatası oluştuğunda kayıtlar burada görünür.</p>
+            </div>
+          </td>
+        </tr>
+      `;
       return;
     }
 
@@ -673,18 +829,40 @@ function renderSessionsTable() {
   const tbody = document.getElementById('sessions-table-body');
   if (!tbody) return;
 
-  let list = window.ParkingStore.sessions;
+  const allSessions = window.ParkingStore.sessions || [];
+  let list = allSessions;
 
   // Filtreleme
   if (sessionStatusFilter !== 'all') {
     list = list.filter((s) => s.status === sessionStatusFilter);
   }
   if (sessionSearchQuery) {
-    list = list.filter((s) => s.plate.includes(sessionSearchQuery) || s.slot_code.includes(sessionSearchQuery));
+    list = list.filter(
+      (s) =>
+        (s.plate || '').toUpperCase().includes(sessionSearchQuery) ||
+        (s.slot_code || '').toUpperCase().includes(sessionSearchQuery)
+    );
   }
 
   if (list.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted p-4">Kayıt bulunamadı.</td></tr>';
+    const hasFilter = sessionStatusFilter !== 'all' || Boolean(sessionSearchQuery);
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="8">
+          <div class="empty-state compact">
+            <div class="empty-state-title">${hasFilter ? 'Aramanızla eşleşen oturum bulunamadı' : 'Henüz oturum kaydı yok'}</div>
+            <p class="empty-state-desc">
+              ${hasFilter
+        ? 'Farklı bir plaka/slot kodu deneyebilir veya filtreyi temizleyebilirsiniz.'
+        : 'Araç giriş-çıkışları gerçekleştiğinde kayıtlar burada listelenir.'}
+            </p>
+            ${hasFilter
+        ? '<button class="btn btn-secondary btn-xs" type="button" onclick="window.App.clearSessionFilters()">Filtreyi Temizle</button>'
+        : ''}
+          </div>
+        </td>
+      </tr>
+    `;
     return;
   }
 
@@ -763,6 +941,263 @@ function exportSessionsCsv() {
   document.body.removeChild(link);
 
   showToast('Oturum kayıtları CSV dosyası olarak indirildi.', 'success');
+}
+
+/* ==========================================================================
+   7B. RAPORLAR (GELİR, ORTALAMA SÜRE VE SAATLİK DOLULUK)
+   ========================================================================== */
+
+function formatLocalDateInput(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function initReportsControls() {
+  const fromInput = document.getElementById('report-from-date');
+  const toInput = document.getElementById('report-to-date');
+  const fetchBtn = document.getElementById('btn-fetch-report');
+  const presetBtns = document.querySelectorAll('.report-preset');
+  const demoBtn = document.getElementById('btn-report-load-demo');
+
+  // Varsayılan aralık: son 7 gün
+  applyReportPreset('7d', false);
+
+  if (fetchBtn) {
+    fetchBtn.addEventListener('click', () => {
+      presetBtns.forEach((b) => b.classList.remove('active'));
+      loadReport();
+    });
+  }
+
+  if (fromInput && toInput) {
+    [fromInput, toInput].forEach((inp) => {
+      inp.addEventListener('change', () => {
+        presetBtns.forEach((b) => b.classList.remove('active'));
+      });
+    });
+  }
+
+  presetBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      presetBtns.forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      applyReportPreset(btn.dataset.range, true);
+    });
+  });
+
+  if (demoBtn) {
+    demoBtn.addEventListener('click', () => {
+      presetBtns.forEach((b) => b.classList.toggle('active', b.dataset.range === 'demo'));
+      applyReportPreset('demo', true);
+    });
+  }
+}
+
+function applyReportPreset(rangeKey, shouldFetch) {
+  const fromInput = document.getElementById('report-from-date');
+  const toInput = document.getElementById('report-to-date');
+  if (!fromInput || !toInput) return;
+
+  if (rangeKey === 'demo') {
+    fromInput.value = '2026-11-03';
+    toInput.value = '2026-11-10';
+  } else {
+    const today = new Date();
+    const daysBack = rangeKey === '30d' ? 29 : 6;
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack);
+    fromInput.value = formatLocalDateInput(start);
+    toInput.value = formatLocalDateInput(today);
+  }
+
+  if (shouldFetch) {
+    loadReport();
+  }
+}
+
+async function loadReport() {
+  const fromInput = document.getElementById('report-from-date');
+  const toInput = document.getElementById('report-to-date');
+  const loadingEl = document.getElementById('report-loading-state');
+  const emptyEl = document.getElementById('report-empty-state');
+  const errorEl = document.getElementById('report-error-state');
+  const contentEl = document.getElementById('report-content-area');
+  const sourceEl = document.getElementById('report-source-badge');
+
+  if (!fromInput || !toInput || !window.ParkingStore) return;
+
+  const fromDate = fromInput.value;
+  const toDate = toInput.value;
+
+  if (errorEl) {
+    errorEl.classList.add('hidden');
+    errorEl.textContent = '';
+  }
+  if (emptyEl) emptyEl.classList.add('hidden');
+  if (contentEl) contentEl.classList.add('hidden');
+  if (loadingEl) loadingEl.classList.remove('hidden');
+
+  try {
+    const result = await window.ParkingStore.fetchReportSummary({
+      fromDate: fromDate,
+      toDate: toDate,
+      lotId: 1,
+      utcOffsetMin: 180,
+    });
+    reportLoadedOnce = true;
+
+    if (loadingEl) loadingEl.classList.add('hidden');
+
+    if (sourceEl) {
+      if (result.source === 'live') {
+        sourceEl.innerHTML = '<span class="report-pill live">Canlı Gateway Verisi</span>';
+      } else if (result.reason === 'gateway_404') {
+        sourceEl.innerHTML = '<span class="report-pill sim">Yerel Simülasyon (Gateway /reports/summary bekleniyor)</span>';
+      } else {
+        sourceEl.innerHTML = '<span class="report-pill sim">Yerel Simülasyon Verisi</span>';
+      }
+    }
+
+    renderReport(result.report, fromDate, toDate);
+  } catch (err) {
+    if (loadingEl) loadingEl.classList.add('hidden');
+    const msg = formatRequestError(err);
+    if (errorEl) {
+      errorEl.textContent = msg;
+      errorEl.classList.remove('hidden');
+    }
+    showToast(msg, 'danger');
+  }
+}
+
+function renderReport(report, fromDate, toDate) {
+  const emptyEl = document.getElementById('report-empty-state');
+  const contentEl = document.getElementById('report-content-area');
+  if (!report || !contentEl) return;
+
+  const daily = Array.isArray(report.daily) ? report.daily : [];
+  const hourly = Array.isArray(report.hourly) ? report.hourly : [];
+  const isCompletelyEmpty = (report.closed_sessions || 0) === 0 && daily.length === 0;
+
+  if (isCompletelyEmpty) {
+    contentEl.classList.add('hidden');
+    if (emptyEl) emptyEl.classList.remove('hidden');
+    return;
+  }
+
+  if (emptyEl) emptyEl.classList.add('hidden');
+  contentEl.classList.remove('hidden');
+
+  // 1. Özet KPI kartları
+  const revenueStr = window.TariffEngine
+    ? window.TariffEngine.formatPara(report.revenue_cents || 0)
+    : `${((report.revenue_cents || 0) / 100).toFixed(2)} ₺`;
+
+  setText('report-stat-revenue', revenueStr);
+  setText('report-stat-period', `${formatShortTrDate(fromDate)} – ${formatShortTrDate(toDate)}`);
+  setText('report-stat-sessions', String(report.closed_sessions || 0));
+
+  if (report.avg_duration_min !== null && report.avg_duration_min !== undefined) {
+    const rounded = Math.round(report.avg_duration_min);
+    setText('report-stat-avg-duration', window.TariffEngine ? window.TariffEngine.formatSure(rounded) : `${rounded} dk`);
+    setText('report-stat-avg-min', `Ortalama ${report.avg_duration_min} dakika`);
+  } else {
+    setText('report-stat-avg-duration', '—');
+    setText('report-stat-avg-min', 'Kapanan oturum yok');
+  }
+
+  // En yoğun saat
+  if (hourly.length > 0) {
+    const peak = hourly.reduce((best, cur) => (cur.occupancy_rate > best.occupancy_rate ? cur : best), hourly[0]);
+    const peakHourText = `${String(peak.hour).padStart(2, '0')}:00`;
+    const peakPct = Math.round((peak.occupancy_rate || 0) * 100);
+    setText('report-stat-peak-hour', peakHourText);
+    setText('report-stat-peak-sub', `Ort. ${peak.avg_occupied} / ${report.total_slots} slot (%${peakPct})`);
+  } else {
+    setText('report-stat-peak-hour', '—');
+    setText('report-stat-peak-sub', 'Saatlik veri yok');
+  }
+
+  // 2. Günlük Gelir Grafiği & Tablosu
+  const dailyChart = document.getElementById('report-daily-chart');
+  const dailyTbody = document.getElementById('report-daily-tbody');
+  const maxRev = Math.max(...daily.map((d) => d.revenue_cents || 0), 1);
+
+  if (dailyChart) {
+    if (daily.length === 0) {
+      dailyChart.innerHTML = '<div class="empty-state compact"><div class="empty-state-desc">Günlük gelir kaydı bulunamadı.</div></div>';
+    } else {
+      dailyChart.innerHTML = daily
+        .map((d) => {
+          const pct = Math.max(4, Math.round(((d.revenue_cents || 0) / maxRev) * 100));
+          const tlVal = ((d.revenue_cents || 0) / 100).toFixed(0);
+          return `
+            <div class="daily-bar-row">
+              <div class="daily-bar-label">${formatShortTrDate(d.date)}</div>
+              <div class="daily-bar-track" title="${formatShortTrDate(d.date)}: ${((d.revenue_cents || 0) / 100).toFixed(2)} ₺ (${d.sessions} oturum)">
+                <div class="daily-bar-fill" style="width: ${pct}%;"></div>
+              </div>
+              <div class="daily-bar-value">${tlVal} ₺</div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+  }
+
+  if (dailyTbody) {
+    dailyTbody.innerHTML = daily
+      .map((d) => {
+        const para = window.TariffEngine
+          ? window.TariffEngine.formatPara(d.revenue_cents || 0)
+          : `${((d.revenue_cents || 0) / 100).toFixed(2)} ₺`;
+        return `
+          <tr>
+            <td><strong>${formatShortTrDate(d.date)}</strong></td>
+            <td>${d.sessions} oturum</td>
+            <td style="text-align:right; font-weight:700; color:#059669;">${para}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+
+  // 3. Saatlik Ortalama Doluluk Grafiği (00–23)
+  const hourlyChart = document.getElementById('report-hourly-chart');
+  if (hourlyChart) {
+    if (hourly.length === 0) {
+      hourlyChart.innerHTML = '<div class="empty-state compact"><div class="empty-state-desc">Bu dönem için saatlik doluluk örneği yok.</div></div>';
+    } else {
+      const hourMap = new Map(hourly.map((h) => [h.hour, h]));
+      const cols = [];
+      for (let h = 0; h < 24; h++) {
+        const item = hourMap.get(h);
+        const pct = item ? Math.min(100, Math.round((item.occupancy_rate || 0) * 100)) : 0;
+        const avgOcc = item ? item.avg_occupied : 0;
+        const barH = item ? Math.max(4, pct) : 2;
+        const highClass = pct >= 75 ? 'peak' : pct >= 45 ? 'mid' : 'low';
+        cols.push(`
+          <div class="hourly-col" title="${String(h).padStart(2, '0')}:00 — Ort. ${avgOcc} / ${report.total_slots} slot (%${pct})">
+            <div class="hourly-pct">${pct > 0 ? `%${pct}` : ''}</div>
+            <div class="hourly-bar-wrap">
+              <div class="hourly-bar ${highClass}" style="height: ${barH}%;"></div>
+            </div>
+            <div class="hourly-label">${String(h).padStart(2, '0')}</div>
+          </div>
+        `);
+      }
+      hourlyChart.innerHTML = `<div class="hourly-bars-scroll"><div class="hourly-bars-grid">${cols.join('')}</div></div>`;
+    }
+  }
+}
+
+function formatShortTrDate(isoDateStr) {
+  if (!isoDateStr) return '—';
+  const parts = String(isoDateStr).slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDateStr;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  return d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
 }
 
 /* ==========================================================================
@@ -889,6 +1324,30 @@ function openSlotModal(slotCode) {
    9. TOAST BİLDİRİMLERİ & YARDIMCILAR
    ========================================================================== */
 
+function formatRequestError(err) {
+  if (!err) return 'Beklenmeyen bir hata oluştu.';
+  const base = err.message || String(err);
+  if (err.status === 409) return `İşlem reddedildi (409): ${base}`;
+  if (err.status === 404) return `Kayıt bulunamadı (404): ${base}`;
+  if (err.status === 422) return `Geçersiz istek (422): ${base}`;
+  if (err.status >= 500) return `Sunucu hatası (${err.status}): ${base}`;
+  return base;
+}
+
+function showAnprError(message) {
+  const el = document.getElementById('anpr-inline-error');
+  if (!el) return;
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
+function clearAnprError() {
+  const el = document.getElementById('anpr-inline-error');
+  if (!el) return;
+  el.textContent = '';
+  el.classList.add('hidden');
+}
+
 function showToast(message, type = 'info') {
   const container = document.getElementById('toast-container');
   if (!container) return;
@@ -904,24 +1363,30 @@ function showToast(message, type = 'info') {
 
   container.appendChild(toast);
 
+  const durationMs = type === 'danger' ? 5500 : 4000;
   setTimeout(() => {
     toast.style.opacity = '0';
     toast.style.transform = 'translateX(40px)';
     toast.style.transition = 'all 0.3s ease';
     setTimeout(() => toast.remove(), 300);
-  }, 4000);
+  }, durationMs);
 }
 
 function handleStoreUpdate(payload) {
   if (payload && payload.event === 'connection.change') {
     updateConnectionBadge(payload);
+    updateConnectionBanner(payload);
   } else if (payload && payload.event === 'slot.occupied') {
     if (payload.data && payload.data.plate) {
       updateCameraPreview(payload.data.plate, 'entry', payload.data.slot_code);
     }
   } else if (payload && payload.event === 'slot.freed') {
-    if (payload.data) {
-      updateCameraPreview(payload.data.plate || '—', 'exit', payload.data.slot_code);
+    if (payload.data && payload.data.plate && payload.data.plate !== '—') {
+      updateCameraPreview(payload.data.plate, 'exit', payload.data.slot_code);
+    }
+  } else if (payload && payload.event === 'session.closed') {
+    if (payload.data && payload.data.plate) {
+      updateCameraPreview(payload.data.plate, 'exit', payload.data.slot_code);
     }
   } else if (payload && payload.event === 'anpr.read_failed') {
     updateCameraPreview('?? *** ??', 'error', '—', 0.28);
@@ -1001,7 +1466,7 @@ window.App = {
       const breakdown = await window.ParkingStore.vehicleExit(plate);
       openReceiptModal(breakdown);
     } catch (err) {
-      showToast(err.message, 'danger');
+      showToast(formatRequestError(err), 'danger');
     }
   },
 
@@ -1014,7 +1479,7 @@ window.App = {
       const result = await window.ParkingStore.vehicleEntry(plate, { slotCode: slotCode });
       showToast(`Araç girişi yapıldı: ${window.ANPR.formatPlaka(result.slot.plate)} ➔ Slot: ${result.slot.code}`, 'success');
     } catch (err) {
-      showToast(err.message, 'danger');
+      showToast(formatRequestError(err), 'danger');
     }
   },
 
@@ -1023,8 +1488,36 @@ window.App = {
       const breakdown = await window.ParkingStore.vehicleExit(plate);
       openReceiptModal(breakdown);
     } catch (err) {
-      showToast(err.message, 'danger');
+      showToast(formatRequestError(err), 'danger');
     }
+  },
+
+  async quickRandomEntry() {
+    try {
+      const result = await window.ParkingStore.simulateRandomEntry();
+      showToast(`Giriş yapıldı: ${window.ANPR.formatPlaka(result.slot.plate)} ➔ Slot: ${result.slot.code}`, 'success');
+    } catch (err) {
+      showToast(formatRequestError(err), 'danger');
+    }
+  },
+
+  async quickRandomExit() {
+    try {
+      const breakdown = await window.ParkingStore.simulateRandomExit();
+      openReceiptModal(breakdown);
+    } catch (err) {
+      showToast(formatRequestError(err), 'danger');
+    }
+  },
+
+  clearSessionFilters() {
+    sessionSearchQuery = '';
+    sessionStatusFilter = 'all';
+    const searchInput = document.getElementById('session-search-input');
+    const statusSelect = document.getElementById('session-status-filter');
+    if (searchInput) searchInput.value = '';
+    if (statusSelect) statusSelect.value = 'all';
+    renderSessionsTable();
   },
 };
 }) ();
