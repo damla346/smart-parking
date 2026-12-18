@@ -59,7 +59,7 @@ kilitli · mükerrer giriş reddedilir · boşluklu/çakışan tarife reddedilir
 ## Açık uçlar
 
 - `make e2e` gateway ayaktayken koşar, değilse atlanır. Her koşum rastgele plakalı,
-  kapanmış bir oturum (birkaç kuruşluk ücretle) bırakır; demo öncesi raporların temiz
+  kapanmış kısa bir oturum bırakır (oturum sayısını ve ortalama süreyi etkiler); demo öncesi raporların temiz
   görünmesi için `make demo-seed ARGS=--sifirla` ile veri baştan yüklenebilir
 - `rapor/` klasörü (rapor docx/pdf'leri, şekiller, `rapor_uret.py`) git'te takip
   edilmiyor: depoya mı girecek, `.gitignore`'a mı, karar verilmedi. `ruff check .`
