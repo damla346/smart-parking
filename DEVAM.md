@@ -34,6 +34,7 @@ geriye yalnız ekipçe yapılacak sunum işi kaldı (Issue #36).
 | `ruff check services/ infra/ contracts/ tests/` | temiz |
 | Web tarife altın testi (`web/scripts/test_tariff_golden.mjs`) | CI'da yeşil |
 | `infra/mocks/` — `mock_core` ve `mock_gateway` | `/lots` → 200 |
+| `make demo` (5 konteyner) + `make e2e` | hepsi healthy · e2e 4/4 koşumda geçti |
 
 Postgres üzerinde elle doğrulanan kararlar (mükerrer giriş 409, kademe boşluğu 409,
 tavan ücret yok) `contracts/DECISIONS.md`'de tarihleriyle kayıtlı.
@@ -57,8 +58,9 @@ kilitli · mükerrer giriş reddedilir · boşluklu/çakışan tarife reddedilir
 
 ## Açık uçlar
 
-- `make e2e` gateway ayaktayken koşar, değilse atlanır — demo öncesi `make demo`
-  açıkken bir kez koşturulmalı
+- `make e2e` gateway ayaktayken koşar, değilse atlanır. Her koşum rastgele plakalı,
+  kapanmış bir oturum (birkaç kuruşluk ücretle) bırakır; demo öncesi raporların temiz
+  görünmesi için `make demo-seed ARGS=--sifirla` ile veri baştan yüklenebilir
 - `rapor/` klasörü (rapor docx/pdf'leri, şekiller, `rapor_uret.py`) git'te takip
   edilmiyor: depoya mı girecek, `.gitignore`'a mı, karar verilmedi. `ruff check .`
   kökten koşturulursa uyarıların tamamı `rapor/kaynak/rapor_uret.py`'den geliyor
