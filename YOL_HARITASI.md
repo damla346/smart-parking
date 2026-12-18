@@ -1,7 +1,10 @@
 # Smart Parking Management System — Yol Haritası
 
 **Ekip:** Esra (Frontend) · Berat (İletişim) · Damla (Hesap & Veri)
-**Tarih:** 2026-10-19
+**Tarih:** 2026-10-19 · **Son güncelleme:** 2026-12-18
+> Bu belge ilk plandır; gün tahminleri ve takvim tarihsel kayıt olarak korunuyor.
+> Sonradan değişen kararlar (ör. web'in vanilla yığına geçmesi) ilgili yerde not
+> olarak işlendi; güncel kurulum ve demo komutları için `README.md`'ye bakın.
 **Şartname maddesi:** 35 — Smart Parking Management System
 
 > Otoparklardaki kat ve boş slotların anlık takip edildiği, plaka tanıma simülasyonu ile
@@ -76,7 +79,7 @@ zaman tam bağımsız çalışmadır.
 
 | İş | Açıklama | Gün |
 |---|---|--:|
-| Proje kurulumu | Vite + TypeScript + TailwindCSS | 1 |
+| Proje kurulumu | ~~Vite + TypeScript + TailwindCSS~~ → vanilla HTML/CSS/JS (DECISIONS 2026-11-01) | 1 |
 | Layout + tasarım sistemi | Sayfa iskeleti, navigasyon, renk/tipografi | 2 |
 | Dashboard | Canlı doluluk: toplam/dolu/boş, kat kırılımı, gauge | 3 |
 | FloorPlan | Kat seçimi + slot ızgarası, renk kodlu durum | 3 |
@@ -228,13 +231,12 @@ smart_parking_ws/
 ├── web/                            ══ ESRA   (derleme yok; file:// ile de açılır)
 │   ├── index.html                  tek sayfa — kat planı, tarife, ANPR, oturum logları
 │   ├── css/style.css
-│   └── js/
-│       ├── store.js                ★ canlı state + WS istemcisi (8000 → 8100 → simülasyon)
-│       ├── tariff.js               kademeli ücret motoru — kaynak: core/domain/pricing.py
-│       ├── anpr.js                 TR plaka üreteç/doğrulayıcı — kaynak: gateway/anpr/plate_gen.py
-│       └── app.js                  DOM render + olay bağlama
-│   (bekleyen temizlik: src/ React iskeleti, vite/tailwind yapılandırması ve web/public/
-│    altındaki ikinci kopya — bkz. PR #6)
+│   ├── js/
+│   │   ├── store.js                ★ canlı state + WS istemcisi (8000 → 8100 → simülasyon)
+│   │   ├── tariff.js               kademeli ücret motoru — kaynak: core/domain/pricing.py
+│   │   ├── anpr.js                 TR plaka üreteç/doğrulayıcı — kaynak: gateway/anpr/plate_gen.py
+│   │   └── app.js                  DOM render + olay bağlama
+│   └── scripts/test_tariff_golden.mjs   tariff.js ↔ pricing.py altın testi (CI web job'ı)
 │
 ├── infra/
 │   ├── mocks/
@@ -419,7 +421,7 @@ Sahiplik sınırlarını insan disiplini değil makine korur.
 |---|---|---|
 | `core` | `services/core/**` veya `contracts/**` | ruff · pytest |
 | `gateway` | `services/gateway/**` veya `contracts/**` | ruff · pytest |
-| `web` | `web/**` veya `contracts/**` | npm ci · tsc --noEmit · build |
+| `web` | `web/**` veya `contracts/**` | node `scripts/test_tariff_golden.mjs` (vanilla, derleme yok — #26) |
 
 **Üç tasarım kararı:**
 - Path filter şart — Esra bir CSS değiştirdiğinde backend testleri koşmasın, yoksa herkes
@@ -462,7 +464,7 @@ docker compose up -d                       # postgres + redis
 make seed                                  # demo verisi yükle
 uvicorn core.main:app --reload             # Damla
 uvicorn gateway.main:app --reload          # Berat
-npm run dev                                # Esra
+make web                                   # Esra — statik sunucu, http://localhost:5173
 docker compose down -v                     # DB'yi sıfırla
 ```
 
@@ -633,19 +635,19 @@ ritüel var ve Gün 0'da yapılır:
 
 | Dosya | Anlatılacak soru |
 |---|---|
-| `web/src/api/socket.ts` | Bağlantı koptuğunda ne oluyor? Neden yeniden bağlanınca REST'ten tam durum çekiliyor? |
+| `web/js/store.js` (WS istemcisi; ilk planda `web/src/api/socket.ts`) | Bağlantı koptuğunda ne oluyor? Neden yeniden bağlanınca REST'ten tam durum çekiliyor? |
 | `gateway/ws/manager.py` | Bir istemci kopunca yayın neden durmuyor? `broadcast` içindeki `try` niye var? |
 | `gateway/ws/bridge.py` | Redis giderse köprü neden ölmüyor? 3 saniye nereden geldi? |
 
-### Bilinen eksik: doğrulanmamış kısımlar
+### Bilinen eksik: doğrulanmamış kısımlar — kapandı
 
-- `web/` hiç çalıştırılmadı (`npm install` yapılmadı). Kod tip olarak tutarlı, ama
-  `npm run dev` denenmedi.
-- Mock sunucular ayağa kaldırılmadı (`fastapi`/`uvicorn` kurulu değildi). Dosyalar
-  yazıldı, import edilip koşturulmadı.
-- Makinede `python3-venv` yok: `sudo apt install python3-venv` gerekiyor.
+İskelet kurulduğunda (2026-10-19) üç şey doğrulanmamıştı; üçü de kapandı:
 
-Gün 0'ın ilk işi bu üçünü kapatmak olsun.
+- `web/` çalıştırılmamıştı → React iskeleti kaldırıldı, vanilla `index.html` doğrudan
+  ya da `make web` ile açılıyor; tarife altın testi CI'da koşuyor.
+- Mock sunucular ayağa kaldırılmamıştı → `make mocks` ile çalışıyor (`mock_gateway`'e
+  `/reports/summary` de eklendi, #35).
+- Makinede `python3-venv` yoktu → kuruldu, depo kökünde `.venv` kullanılıyor.
 
 ---
 
@@ -662,9 +664,10 @@ okunur; buradaki dört madde yoksayılırsa her biri yarım gün yakar.
 | **Berat** | evet (Docker Desktop'ın önkoşulu) | **Docker Desktop** — yalnız `redis` | `ws/bridge.py`'ye başlarken |
 | **Esra** | gerekmiyor | gerekmiyor | — |
 
-**Esra'ya ikisi de gerekmiyor:** Node/Vite Windows'ta natif çalışır, `make`'e ihtiyacı
-yok (`npm run dev` yeter) ve `VITE_USE_MOCK=true` iken `mock_gateway:8100`'e karşı
-çalıştığı için veritabanı hiç görmez. İsterse WSL2'ye geçebilir — tek getirisi
+**Esra'ya ikisi de gerekmiyor:** web derleme istemez; `index.html` tarayıcıda doğrudan
+açılır (ya da `python -m http.server 5173 --directory web`). `store.js` önce gateway'e
+(8000), olmazsa `mock_gateway`'e (8100) bağlanır, ikisi de yoksa yerel simülasyona geçer;
+yani veritabanı hiç görmez. İsterse WSL2'ye geçebilir — tek getirisi
 havuz görevi #4'te Berat'la ortam farkının sıfırlanması.
 
 **Berat'a hemen gerekmiyor:** Python ve `uvicorn` Windows'ta natif kurulur, testleri
@@ -692,7 +695,7 @@ betik ise `\r: command not found` verir.
 
 Depo **WSL'in kendi diskinde** olmalı (`~/smart_parking_ws`), Windows diskinde
 **değil** (`/mnt/c/Users/...`). Windows diskinde dosya değişiklik bildirimleri sınırı
-geçemez; `npm run dev` (HMR) ve `uvicorn --reload` ya çok yavaşlar ya hiç tetiklenmez.
+geçemez; `uvicorn --reload` ya çok yavaşlar ya hiç tetiklenmez.
 Dosyalara Windows tarafından erişmek için VS Code'un WSL eklentisi kullanılır —
 depoyu taşımak gerekmez.
 
