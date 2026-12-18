@@ -27,6 +27,10 @@ from gateway.flow.session_flow import (
 
 log = logging.getLogger(__name__)
 
+_aktif_gorev: asyncio.Task[None] | None = None
+_aktif_lot_id: int = 1
+_aktif_aralik_sn: float = 5.0
+
 
 def oku(
     lot_id: int,
@@ -113,3 +117,41 @@ async def stop(task: asyncio.Task[None]) -> None:
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await task
+
+
+def calisiyor_mu() -> bool:
+    """Gateway düzeyindeki arka plan ANPR simülatörünün çalışıp çalışmadığını döndürür."""
+    return _aktif_gorev is not None and not _aktif_gorev.done()
+
+
+def durum() -> dict[str, int | float | bool]:
+    """Simülatörün anlık çalışma durumunu döndürür."""
+    return {
+        "running": calisiyor_mu(),
+        "lot_id": _aktif_lot_id,
+        "interval_sec": _aktif_aralik_sn,
+    }
+
+
+async def baslat(lot_id: int = 1, aralik_sn: float = 5.0) -> bool:
+    """Arka plan ANPR simülatörünü başlatır; zaten çalışıyorsa False döndürür."""
+    global _aktif_gorev, _aktif_lot_id, _aktif_aralik_sn
+    if calisiyor_mu():
+        return False
+    _aktif_lot_id = lot_id
+    _aktif_aralik_sn = aralik_sn
+    _aktif_gorev = await start(lot_id=lot_id, aralik_sn=aralik_sn)
+    log.info("ANPR simülatörü başlatıldı (lot_id=%d, aralık=%.1fs)", lot_id, aralik_sn)
+    return True
+
+
+async def durdur() -> bool:
+    """Arka plan ANPR simülatörünü durdurur; çalışmıyorsa False döndürür."""
+    global _aktif_gorev
+    if _aktif_gorev is None:
+        return False
+    gorev = _aktif_gorev
+    _aktif_gorev = None
+    await stop(gorev)
+    log.info("ANPR simülatörü durduruldu")
+    return True

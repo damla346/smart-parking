@@ -1,0 +1,87 @@
+# Sahip: Berat (YOL_HARITASI.md §4, §10 · BACKLOG #5 · Issue #23)
+# Üretim / final demo ortamı: postgres, redis, core, gateway ve statik web tek komutla kalkar.
+#
+# Kullanım:
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml exec core python /app/infra/seed/seed_data.py
+#
+# Yönlü kurallar (YOL_HARITASI.md §2):
+#   - core dışarıya port açmaz (yalnızca Docker ağı içi :8001)
+#   - gateway dışa bakan TEK backend servisidir (:8000) ve DB'ye bağlanmaz
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sp_postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-parking}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-parking}
+      POSTGRES_DB: ${POSTGRES_DB:-parking}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-parking}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: sp_redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  core:
+    build:
+      context: .
+      dockerfile: services/core/Dockerfile
+    container_name: sp_core
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-parking}:${POSTGRES_PASSWORD:-parking}@postgres:5432/${POSTGRES_DB:-parking}
+      REDIS_URL: redis://redis:6379/0
+    expose:
+      - "8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    container_name: sp_gateway
+    environment:
+      USE_MOCK: "false"
+      CORE_URL: http://core:8001
+      REDIS_URL: redis://redis:6379/0
+      GATEWAY_PORT: "8000"
+      ANPR_SIM: "${ANPR_SIM:-false}"
+      ANPR_SIM_ARALIK_SN: "${ANPR_SIM_ARALIK_SN:-5}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,null}"
+    ports:
+      - "${GATEWAY_PORT:-8000}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      core:
+        condition: service_healthy
+
+  web:
+    image: nginx:alpine
+    container_name: sp_web
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+    ports:
+      - "${WEB_PORT:-5173}:80"
+    depends_on:
+      gateway:
+        condition: service_healthy
+
+volumes:
+  pgdata:

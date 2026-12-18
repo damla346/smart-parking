@@ -72,11 +72,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: "20" }
-      # TODO(Esra): `npm install` yaptıktan sonra package-lock.json'u commit et,
-      # sonra burayı `npm ci` + setup-node cache'ine çevir (daha hızlı ve tekrarlanabilir).
-      - run: npm install
-        working-directory: web
-      - run: npm run typecheck
-        working-directory: web
-      - run: npm run build
+      # Vanilla web: React/Vite yerine tarife altın testi koşar (Issue #26)
+      - run: node scripts/test_tariff_golden.mjs
         working-directory: web
