@@ -1,88 +1,66 @@
 # Devam Notu
 
-Bu dosya, iskeletin kurulduğu oturumdan devralınan bağlamı taşır.
-**Yeni bir Claude Code oturumunda önce bunu, sonra `YOL_HARITASI.md`'yi oku.**
+Bu dosya, bir sonraki oturuma (insan ya da Claude Code) projenin **şu anki** durumunu
+devreder. Önce bunu, sonra `README.md`'yi oku; ilk plan ve gerekçeler `YOL_HARITASI.md`'de.
 
-Tarih: 2026-10-19 · Durum: iskelet kuruldu, Gün 0 yapılmadı
+Tarih: 2026-12-18 · Durum: kod tamam, final sunum ve demo provası kaldı
 
 ---
 
 ## Bir cümlede
 
-TEKNOFEST şartnamesi md. 35 "Smart Parking Management System" için 3 kişilik
-(Esra/Berat/Damla) çakışmasız çalışma yapısı kuruldu; sözleşme-önce mimari,
-üç bağımsız servis, gün 0 mock'ları hazır. Ekip henüz başlamadı.
+TEKNOFEST şartnamesi md. 35 "Smart Parking Management System" için üç servis (web ·
+gateway · core) uçtan uca çalışıyor, `make demo` ile tek komutla konteynerde kalkıyor;
+geriye yalnız ekipçe yapılacak sunum işi kaldı (Issue #36).
 
 ---
 
 ## Yapılanlar
 
-- `YOL_HARITASI.md` — 17 bölüm: mimari, görev dağılımı, dizin sahipliği, Gün 0
-  planı, sözleşme kuralları, git/CI/Docker kuralları, 4 haftalık takvim, risk tablosu
-- `~/smart_parking_ws` altında 86 dosyalık iskelet, tek commit (`e2900a8`)
-- `contracts/`: 8 REST ucu, 6 olay şeması, 5 Pydantic modül, 5 fixture, karar günlüğü
-- Üç servis + mock'lar + CI + dev compose
+| Alan | Sahip | Durum |
+|---|---|---|
+| `services/core/` — şema, migration'lar, doluluk, tarife motoru, ücret/ödeme, raporlar, Dockerfile | Damla | bitti |
+| `services/gateway/` — REST proxy, `/ws/occupancy`, Redis köprüsü, ANPR simülatörü, giriş/çıkış akışı, CORS (`file://` dahil), Dockerfile | Berat | bitti |
+| `web/` — vanilla HTML/CSS/JS: kat planı, canlı doluluk, kamera/ANPR, oturum logları, tarife konsolu, raporlar, responsive | Esra | bitti |
+| Havuz — seed, e2e, rapor sorguları, rapor ekranı, `docker-compose.prod.yml`, README | ekip | bitti (bkz. `BACKLOG.md`) |
+| CI — path-filtreli core · gateway · web job'ları | Berat | `main`'de yeşil |
 
-## Doğrulananlar (gerçekten koşturuldu)
+## Doğrulananlar (2026-12-18, gerçekten koşturuldu)
 
 | Kontrol | Sonuç |
 |---|---|
-| `services/core` pytest | 23 geçti |
-| `services/gateway` pytest | 16 geçti |
-| `ruff check .` | temiz |
-| Fixture ↔ şema uyumu | 5/5 |
-| Mutasyon kontrolü | 5 mutasyonun 5'i yakalandı |
+| `services/core` pytest | 103 geçti |
+| `services/gateway` pytest | 42 geçti |
+| `ruff check services/ infra/ contracts/ tests/` | temiz |
+| Web tarife altın testi (`web/scripts/test_tariff_golden.mjs`) | CI'da yeşil |
+| `infra/mocks/` — `mock_core` ve `mock_gateway` | `/lots` → 200 |
 
-Kurulum sırasında çıkan 3 gerçek hata düzeltildi: plaka doğrulayıcının uzunluk
-aralığı üreteçle uyuşmuyordu; `34XY12` test verisi yanlıştı (X, TR plakalarında
-kullanılmaz); "sırasız kurallar" testi zayıftı (600 dk senaryosu `break` dalını
-tetiklemiyordu, 94 dk eklendi).
-
-## Doğrulanmayanlar
-
-- `web/` hiç çalıştırılmadı — `npm install` yapılmadı, `npm run dev` denenmedi
-- Mock sunucular ayağa kaldırılmadı — `fastapi`/`uvicorn` sistemde yok
-- Makinede `python3-venv` kurulu değil; testler geçici bir dizine kurulan
-  bağımlılıklarla koşturuldu (`sudo apt install python3-venv` gerekiyor)
-
----
+Postgres üzerinde elle doğrulanan kararlar (mükerrer giriş 409, kademe boşluğu 409,
+tavan ücret yok) `contracts/DECISIONS.md`'de tarihleriyle kayıtlı.
 
 ## Karara bağlananlar
 
-**1. Dizin:** `~/smart_parking_ws` (robotaksi_ws'den tamamen ayrı workspace).
-
-**2. Görev dağılımı:** Esra → frontend (`web/`), Berat → iletişim
-(`services/gateway/`), Damla → hesap & veri (`services/core/` + dev compose).
-Gerekçeler YOL_HARITASI §3.
-
-**3. Docker:** yalnız Postgres + Redis konteynerde, uygulama kodu natif çalışır
-(hot-reload). Servis Dockerfile'ları son haftada, her sahibi kendisininkini yazar.
-
-**4. CD yok, CI var:** path-filtreli tek workflow, sahibi Berat.
-
-**5. Python 3.10** hedefleniyor (makinedeki sürüm). `StrEnum` / `datetime.UTC`
-kullanılmıyor.
-
-**6. Hazır gelen kod iskelete geri çekilmeyecek** — hız önceliklendirildi.
-Karşılığında YOL_HARITASI §17 eklendi: revize gün tablosu + "kod okuma turu"
-ritüeli (herkes kendi alanındaki hazır kodu okuyup diğerlerine anlatır).
+Tamamı `contracts/DECISIONS.md`'de, hepsi **onaylandı**: kuruş cinsinden tamsayı ücret ·
+UTC zaman · açık uçlu son kademe · vanilla frontend · `tariff.js` kopyası altın testle
+kilitli · mükerrer giriş reddedilir · boşluklu/çakışan tarife reddedilir · tavan ücret yok.
 
 ---
 
-## Sıradaki adım: Gün 0
+## Sıradaki adım: Issue #36 — final sunum ve demo provası
 
-1. `sudo apt install python3-venv`, sonra `pip install fastapi uvicorn` ile
-   mock'ları ayağa kaldırıp doğrula; `cd web && npm install && npm run dev`
-2. **Sözleşme oturumu** (üçü birlikte): `contracts/` zaten dolu olduğu için
-   3 saat yerine ~1 saat — gözden geçirip onaylamak yeterli
-3. **Kod okuma turu** (45 dk, YOL_HARITASI §17)
-4. GitHub deposu aç, `CODEOWNERS`'daki `@esra`/`@berat`/`@damla` yerine gerçek
-   kullanıcı adlarını yaz, `main`'e branch protection koy
-
----
+1. Sunum bilgisayarında temiz kurulum: `make demo` → `make demo-seed` →
+   http://localhost:5173 (tarayıcıda **Ctrl+Shift+R**, eski sürüm önbellekten gelebiliyor)
+2. Demo senaryosu: canlı doluluk → giriş → mükerrer giriş 409 → çıkış ve ücret fişi →
+   Raporlar sekmesi. ANPR simülatörü için `ANPR_SIM=true make demo`
+3. Final raporunu birleştir; bölüm/tablo/şekil numaralarını ve listeleri kontrol et
+4. Slaytlar (test sayıları: core 103, gateway 42, e2e) ve süre tutarak ortak prova
 
 ## Açık uçlar
 
-- `contracts/DECISIONS.md`'de "mükerrer giriş" varsayımı henüz karara bağlanmadı
-- `CODEOWNERS` placeholder kullanıcı adları içeriyor
-- Havuz görevlerinin hiçbiri çekilmedi (`BACKLOG.md`)
+- `make e2e` gateway ayaktayken koşar, değilse atlanır — demo öncesi `make demo`
+  açıkken bir kez koşturulmalı
+- `rapor/` klasörü (rapor docx/pdf'leri, şekiller, `rapor_uret.py`) git'te takip
+  edilmiyor: depoya mı girecek, `.gitignore`'a mı, karar verilmedi. `ruff check .`
+  kökten koşturulursa uyarıların tamamı `rapor/kaynak/rapor_uret.py`'den geliyor
+- Bilinen ve kabul edilen sınır: `web/js/tariff.js` kademe boşluğu doğrulaması yapmıyor;
+  bozuk tarifede ekran hata yerine tahmini bir tutar gösterir (asıl ücret core'dan gelir)

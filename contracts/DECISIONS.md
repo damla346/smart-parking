@@ -50,8 +50,9 @@ boşluğu halen açık; iki motor ayrışırsa ekranla veritabanı farklı topla
 Doğrulama (2026-12-18): kopya tutuldu ve altın dosyayla kilitli — `test_tariff_golden.mjs`
 CI'ın web job'ında koşuyor (#29), tarayıcıda 10/10 geçti. Canlı modda çıkış ücreti
 `/exit` yanıtından, yani core'dan geliyor; `tariff.js` yalnız simülasyon, tarife konsolu ve
-"şu ana kadarki ücret" tahmininde kullanılıyor. Açık kalan: web kuralları `/tariffs`'ten
-çekmiyor, `DEFAULT_TARIFF_RULES` kullanıyor — DB'deki tarife değişirse yalnız tahminler eskir.
+"şu ana kadarki ücret" tahmininde kullanılıyor. Web kuralları açılışta ve WS bağlantısı
+kurulunca `GET /tariffs?lot_id=1`'den çekiyor (#31, PR #37); gateway'e ulaşılamazsa
+`DEFAULT_TARIFF_RULES`'a düşüyor. Böylece DB'deki tarife değişince tahminler de güncelleniyor.
 Yazan: Damla · Durum: onaylandı
 
 ## 2026-11-09 · Mükerrer giriş: reddedilir
