@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import Enum
 
 from pydantic import BaseModel, Field
@@ -27,6 +28,9 @@ class Slot(BaseModel):
     type: SlotType = SlotType.STANDARD
     status: SlotStatus = SlotStatus.FREE
     plate: str | None = None
+    # Slotu şu an işgal eden açık oturumun giriş saati (UTC). Kat planı "kalış süresi"
+    # ve "şu ana kadarki ücret"i bundan hesaplar; boş slotta None. (Ekleme, 2026-12-18)
+    entry_at: datetime | None = None
 
 
 class Floor(BaseModel):

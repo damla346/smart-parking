@@ -4,12 +4,15 @@
 Doluluk ÖZETİ occupancy.py'de; burası kat ve slotların kendisini döndürür
 (FloorPlan ekranının beslemesi, contracts/openapi.yaml /lots/{id}/floors).
 
-İki alan tabloda yok, sorguda üretilir:
+Üç alan tabloda yok, sorguda üretilir:
   Lot.total_slots   → otoparkın katları üzerinden slot sayımı
   Slot.plate        → slotu şu an işgal eden açık oturumun plakası
+  Slot.entry_at     → aynı oturumun giriş saati (kat planında kalış süresi için)
 """
 
 from __future__ import annotations
+
+from datetime import datetime, timezone
 
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
@@ -44,6 +47,13 @@ def otopark_listesi(db: Session) -> list[Lot]:
     ]
 
 
+def _utc(an: datetime | None) -> datetime | None:
+    # SQLite saat dilimini saklamaz; DB'ye her zaman UTC yazılıyor
+    if an is None or an.tzinfo is not None:
+        return an
+    return an.replace(tzinfo=timezone.utc)
+
+
 def kat_listesi(db: Session, lot_id: int) -> list[Floor]:
     """Bir otoparkın katları, slotlarıyla birlikte — tek sorguda.
 
@@ -64,6 +74,7 @@ def kat_listesi(db: Session, lot_id: int) -> list[Floor]:
             SlotRow.type,
             SlotRow.status,
             SessionRow.plate,
+            SessionRow.entry_at,
         )
         .outerjoin(SlotRow, SlotRow.floor_id == FloorRow.id)
         .outerjoin(
@@ -94,6 +105,7 @@ def kat_listesi(db: Session, lot_id: int) -> list[Floor]:
                 type=row.type,
                 status=row.status,
                 plate=row.plate,
+                entry_at=_utc(row.entry_at),
             )
         )
 

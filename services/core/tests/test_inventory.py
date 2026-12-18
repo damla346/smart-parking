@@ -8,6 +8,8 @@ ediyor — burada sorgunun o şekli ÜRETTİĞİ doğrulanıyor.
 
 from __future__ import annotations
 
+from datetime import timezone
+
 import pytest
 from conftest import arac_sok, gecmis_oturum, otopark_ekle
 from sqlalchemy import event
@@ -71,6 +73,19 @@ def test_dolu_slotta_plaka_gorunur(db: Session) -> None:
     assert slotlar["K1-001"].plate is None
 
 
+def test_dolu_slotta_giris_saati_gorunur(db: Session) -> None:
+    """Kat planı kalış süresini ve şu ana kadarki ücreti bundan hesaplar; gelmezse
+    web her dolu slotu "0 dk" gösterir (2026-12-18'de böyle bulundu)."""
+    lot = otopark_ekle(db, "Adana Merkez", kat_sayisi=1, kat_basi_slot=4)
+    oturum = arac_sok(db, lot, "K1-002", "35GHI789")
+
+    slotlar = {s.code: s for s in kat_listesi(db, lot.id)[0].slots}
+
+    assert slotlar["K1-002"].entry_at == oturum.entry_at.replace(tzinfo=timezone.utc)
+    assert slotlar["K1-002"].entry_at.tzinfo is not None
+    assert slotlar["K1-001"].entry_at is None
+
+
 def test_kapanmis_oturumun_plakasi_sizmaz(db: Session) -> None:
     """Slot boşaldıktan sonra eski sürücünün plakası görünmeye devam ederse
     FloorPlan ekranı dolu olmayan slotu dolu gösterir ve KVKK açısından da yanlış."""
@@ -81,6 +96,7 @@ def test_kapanmis_oturumun_plakasi_sizmaz(db: Session) -> None:
 
     assert slotlar["K1-003"].status is SlotStatus.FREE
     assert slotlar["K1-003"].plate is None
+    assert slotlar["K1-003"].entry_at is None
 
 
 def test_ayni_slotta_gecmis_ve_acik_oturum_karismaz(db: Session) -> None:
