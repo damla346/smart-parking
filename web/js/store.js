@@ -399,7 +399,9 @@
 
         // Sunucu cevap verdi ama "hayır" dedi (409, 404, 500 vb.): hatayı göster, sahte başarı üretme
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || `Giriş işlemi başarısız (HTTP ${res.status})`);
+        const err = new Error(errData.detail || `Giriş işlemi başarısız (HTTP ${res.status})`);
+        err.status = res.status;
+        throw err;
       }
 
       return this.simulateLocalEntry(hamPlaka, opts);
@@ -498,7 +500,9 @@
 
         // Sunucu cevap verdi ama "hayır" dedi (404, 409, 500 vb.): hatayı göster, sahte başarı üretme
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || `Çıkış işlemi başarısız (HTTP ${res.status})`);
+        const err = new Error(errData.detail || `Çıkış işlemi başarısız (HTTP ${res.status})`);
+        err.status = res.status;
+        throw err;
       }
 
       return this.simulateLocalExit(hamPlaka);
@@ -744,11 +748,13 @@
               });
             }
 
-            // 1. Madde: slot.occupied, slot.freed ve lot.occupancy olayları
+            // Canlı slot, oturum ve doluluk olayları
             if (msg.event === 'slot.occupied' && msg.data) {
               this.handleSlotOccupiedEvent(msg.data);
             } else if (msg.event === 'slot.freed' && msg.data) {
               this.handleSlotFreedEvent(msg.data);
+            } else if (msg.event === 'session.closed' && msg.data) {
+              this.handleSessionClosedEvent(msg.data);
             } else if (msg.event === 'lot.occupancy' && msg.data) {
               this.applyExternalOccupancy(msg.data);
               this.notifySubscribers({ event: 'external.occupancy', data: msg.data });
@@ -802,7 +808,23 @@
     }
 
     /**
-     * 1. Madde: WebSocket slot.occupied olayını işler
+     * Kullanıcı "Tekrar Dene" dediğinde beklemeden yeniden bağlanmayı dener.
+     */
+    reconnectNow() {
+      if (this.wsRetryTimer) {
+        clearTimeout(this.wsRetryTimer);
+        this.wsRetryTimer = null;
+      }
+      if (this.ws) {
+        try { this.ws.close(); } catch (_) {}
+        this.ws = null;
+      }
+      this.tryWebSocket();
+      this.fetchFloors();
+    }
+
+    /**
+     * WebSocket slot.occupied olayını işler
      * data: { slot_id, lot_id, floor_id, slot_code, plate, session_id, at }
      */
     handleSlotOccupiedEvent(data) {
@@ -820,6 +842,7 @@
       this.addCameraLog({
         type: 'entry',
         plate: data.plate,
+        slotId: data.slot_id || (slot ? slot.id : null),
         slotCode: data.slot_code || (slot ? slot.code : '—'),
         timestamp: data.at || new Date().toISOString(),
         confidence: '0.98',
@@ -834,8 +857,10 @@
     }
 
     /**
-     * 1. Madde: WebSocket slot.freed olayını işler
+     * WebSocket slot.freed olayını işler
      * data: { slot_id, lot_id, floor_id, slot_code, at }
+     * Not: slot.freed içinde plate alanı bulunmaz; plaka ya boşaltmadan önce
+     * slotta tutulan veriden ya da eşleşen session.closed olayından tamamlanır.
      */
     handleSlotFreedEvent(data) {
       if (!data) return;
@@ -843,26 +868,328 @@
         (s) => s.id === data.slot_id || s.code === data.slot_code
       );
 
+      const prevPlate = data.plate || (slot && slot.plate) || null;
+      const slotId = data.slot_id || (slot ? slot.id : null);
+      const slotCode = data.slot_code || (slot ? slot.code : '—');
+      const eventTs = data.at || new Date().toISOString();
+
       if (slot) {
         slot.status = 'free';
         slot.plate = null;
         slot.entry_at = null;
       }
 
-      this.addCameraLog({
-        type: 'exit',
-        plate: '—',
-        slotCode: data.slot_code || (slot ? slot.code : '—'),
-        timestamp: data.at || new Date().toISOString(),
-        confidence: '0.99',
-        message: 'Araç ayrıldı, slot boşaldı.',
-      });
+      // Aynı çıkış için session.closed az önce geldiyse yeni satır açma, slot kodunu tamamla
+      const existingExit = this.findRecentExitLog(slotId, slotCode, prevPlate);
+      if (existingExit) {
+        if ((!existingExit.slotCode || existingExit.slotCode === '—') && slotCode !== '—') {
+          existingExit.slotCode = slotCode;
+        }
+        if ((!existingExit.plate || existingExit.plate === '—') && prevPlate) {
+          existingExit.plate = prevPlate;
+        }
+      } else {
+        this.addCameraLog({
+          type: 'exit',
+          plate: prevPlate || '—',
+          slotId: slotId,
+          slotCode: slotCode,
+          timestamp: eventTs,
+          confidence: '0.99',
+          feeTL: null,
+          message: 'Araç ayrıldı, slot boşaldı.',
+        });
+      }
 
       this.notifySubscribers({
         event: 'slot.freed',
-        data: data,
+        data: { ...data, plate: prevPlate, slot_code: slotCode },
         slot: slot,
       });
+    }
+
+    /**
+     * WebSocket session.closed olayını işler
+     * data: { session_id, plate, slot_id, lot_id, entry_at, exit_at, duration_min, fee_cents }
+     */
+    handleSessionClosedEvent(data) {
+      if (!data) return;
+      const slot = this.getAllSlots().find((s) => s.id === data.slot_id);
+      const session = this.sessions.find(
+        (s) => s.id === data.session_id || (s.plate === data.plate && s.status === 'open')
+      );
+
+      const slotCode =
+        data.slot_code ||
+        (slot ? slot.code : null) ||
+        (session ? session.slot_code : null) ||
+        '—';
+      const feeTL = typeof data.fee_cents === 'number' ? (data.fee_cents / 100).toFixed(2) : null;
+      const durationText =
+        typeof data.duration_min === 'number' && window.TariffEngine
+          ? window.TariffEngine.formatSure(data.duration_min)
+          : null;
+
+      if (session) {
+        session.status = 'closed';
+        session.exit_at = data.exit_at || new Date().toISOString();
+        session.duration_min = data.duration_min;
+        session.fee_cents = data.fee_cents;
+      }
+
+      // slot.freed az önce eklediyse aynı satırı plaka ve ücretle zenginleştir
+      const existingExit = this.findRecentExitLog(data.slot_id, slotCode, data.plate);
+      if (existingExit) {
+        if (data.plate) existingExit.plate = data.plate;
+        if (slotCode !== '—') existingExit.slotCode = slotCode;
+        if (feeTL !== null) existingExit.feeTL = feeTL;
+        if (durationText) existingExit.duration = durationText;
+        existingExit.message = 'Çıkış kamerası plakayı tanıdı, ücret hesaplandı.';
+      } else {
+        this.addCameraLog({
+          type: 'exit',
+          plate: data.plate || '—',
+          slotId: data.slot_id || null,
+          slotCode: slotCode,
+          timestamp: data.exit_at || new Date().toISOString(),
+          confidence: '0.99',
+          feeTL: feeTL,
+          duration: durationText,
+          message: 'Çıkış kamerası plakayı tanıdı, ücret hesaplandı.',
+        });
+      }
+
+      this.notifySubscribers({
+        event: 'session.closed',
+        data: { ...data, slot_code: slotCode, fee_tl: feeTL },
+      });
+    }
+
+    /**
+     * Son 5 saniye içinde aynı slota/plakaya ait çıkış logu varsa döndürür (çift kayıt önleme).
+     */
+    findRecentExitLog(slotId, slotCode, plate) {
+      const nowMs = Date.now();
+      return this.cameraLogs.find((log) => {
+        if (log.type !== 'exit') return false;
+        const tsMs = new Date(log.timestamp).getTime();
+        if (!Number.isNaN(tsMs) && Math.abs(nowMs - tsMs) > 5000) return false;
+        if (slotId && log.slotId && log.slotId === slotId) return true;
+        if (slotCode && slotCode !== '—' && log.slotCode === slotCode) return true;
+        if (plate && plate !== '—' && log.plate === plate) return true;
+        return false;
+      });
+    }
+
+    /**
+     * Rapor özeti (GET /reports/summary?lot_id=1&from=&to=&utc_offset_min=180)
+     * contracts/schemas/report.py -> ReportSummary şemasıyla birebir uyumlu.
+     */
+    async fetchReportSummary({ fromDate, toDate, lotId = 1, utcOffsetMin = 180 } = {}) {
+      if (!fromDate || !toDate) {
+        throw new Error('Başlangıç ve bitiş tarihleri seçilmelidir.');
+      }
+
+      const startParts = fromDate.split('-').map(Number);
+      const endParts = toDate.split('-').map(Number);
+      const offsetMs = utcOffsetMin * 60 * 1000;
+
+      // Seçilen yerel günlerin başlangıcı [from 00:00, to+1gün 00:00) aralığını UTC'ye çevir
+      const fromUtcMs = Date.UTC(startParts[0], startParts[1] - 1, startParts[2], 0, 0, 0) - offsetMs;
+      const toUtcMs = Date.UTC(endParts[0], endParts[1] - 1, endParts[2] + 1, 0, 0, 0) - offsetMs;
+
+      if (toUtcMs <= fromUtcMs) {
+        const err = new Error('Bitiş tarihi, başlangıç tarihinden önce olamaz.');
+        err.status = 422;
+        throw err;
+      }
+
+      const dayDiff = (toUtcMs - fromUtcMs) / (24 * 60 * 60 * 1000);
+      if (dayDiff > 31) {
+        const err = new Error('Rapor aralığı en fazla 31 gün olabilir.');
+        err.status = 422;
+        throw err;
+      }
+
+      const fromIso = new Date(fromUtcMs).toISOString();
+      const toIso = new Date(toUtcMs).toISOString();
+
+      if (this.isConnected()) {
+        const apiBase = this.getApiBaseUrl();
+        const url = new URL(`${apiBase}/reports/summary`);
+        url.searchParams.set('lot_id', String(lotId));
+        url.searchParams.set('from', fromIso);
+        url.searchParams.set('to', toIso);
+        url.searchParams.set('utc_offset_min', String(utcOffsetMin));
+
+        let res;
+        try {
+          res = await fetch(url.toString());
+        } catch (netErr) {
+          return {
+            report: this.buildSimulatedReport(fromDate, toDate, fromIso, toIso, utcOffsetMin),
+            source: 'simulated',
+            reason: 'offline',
+          };
+        }
+
+        if (res.status === 200) {
+          const data = await res.json();
+          return { report: data, source: 'live', reason: null };
+        }
+
+        // Gateway'de rapor proxy'si henüz eklenmediyse (404) simülasyon verisine düş, bilgi ver
+        if (res.status === 404) {
+          return {
+            report: this.buildSimulatedReport(fromDate, toDate, fromIso, toIso, utcOffsetMin),
+            source: 'simulated',
+            reason: 'gateway_404',
+          };
+        }
+
+        // 422 veya 500 gibi gerçek sunucu hatalarını kullanıcıya olduğu gibi göster
+        const errData = await res.json().catch(() => ({}));
+        const err = new Error(errData.detail || `Rapor alınamadı (HTTP ${res.status})`);
+        err.status = res.status;
+        throw err;
+      }
+
+      return {
+        report: this.buildSimulatedReport(fromDate, toDate, fromIso, toIso, utcOffsetMin),
+        source: 'simulated',
+        reason: 'offline',
+      };
+    }
+
+    /**
+     * Çevrimdışı / yerel simülasyon modunda ReportSummary şemasına uygun rapor üretir.
+     * Seçilen aralıkta ne yerel oturum ne de demo dönemi varsa boş rapor döndürür.
+     */
+    buildSimulatedReport(fromDateStr, toDateStr, fromIso, toIso, utcOffsetMin) {
+      const totalSlots = this.getAllSlots().length || this.lot.total_slots || 120;
+      const fromMs = new Date(fromIso).getTime();
+      const toMs = new Date(toIso).getTime();
+      const offsetMs = utcOffsetMin * 60 * 1000;
+
+      // 1. Önce yerel kapalı oturumlardan bu aralığa düşenleri topla
+      const matchingClosed = this.sessions.filter((s) => {
+        if (s.status !== 'closed' || !s.exit_at) return false;
+        const exitMs = new Date(s.exit_at).getTime();
+        return exitMs >= fromMs && exitMs < toMs;
+      });
+
+      // Demo aralığı (3-10 Kasım 2026) ya da bugünü kapsayan aralık kontrolü
+      const todayMs = Date.now();
+      const demoStartMs = Date.UTC(2026, 10, 3) - offsetMs;
+      const demoEndMs = Date.UTC(2026, 10, 11) - offsetMs;
+      const overlapsDemo = fromMs < demoEndMs && toMs > demoStartMs;
+      const overlapsRecent = fromMs <= todayMs && toMs >= todayMs - 31 * 86400000;
+
+      if (matchingClosed.length === 0 && !overlapsDemo && !overlapsRecent) {
+        return {
+          lot_id: 1,
+          period_start: fromIso,
+          period_end: toIso,
+          utc_offset_min: utcOffsetMin,
+          total_slots: totalSlots,
+          closed_sessions: 0,
+          revenue_cents: 0,
+          avg_duration_min: null,
+          daily: [],
+          hourly: [],
+        };
+      }
+
+      // Gün listesini oluştur
+      const dailyMap = new Map();
+      const cursor = new Date(fromDateStr + 'T00:00:00Z');
+      const endDate = new Date(toDateStr + 'T00:00:00Z');
+
+      // Deterministik basit karma (her yenilemede sayılar zıplamasın)
+      const hashStr = (str) => {
+        let h = 2166136261;
+        for (let i = 0; i < str.length; i++) {
+          h ^= str.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return (h >>> 0) / 4294967295;
+      };
+
+      let totalDurationSum = 0;
+      let totalSessions = 0;
+      let totalRevenue = 0;
+
+      while (cursor <= endDate) {
+        const key = cursor.toISOString().slice(0, 10);
+        const dayStartMs = cursor.getTime() - offsetMs;
+        const isInDemoOrPast =
+          (dayStartMs >= demoStartMs && dayStartMs < demoEndMs) ||
+          (dayStartMs <= todayMs && dayStartMs >= todayMs - 31 * 86400000);
+
+        if (isInDemoOrPast) {
+          const r = hashStr(key);
+          const dayOfWeek = cursor.getUTCDay();
+          const weekendFactor = dayOfWeek === 0 || dayOfWeek === 6 ? 1.18 : 1.0;
+          const sessionsCount = Math.round((95 + r * 45) * weekendFactor);
+          const avgMin = Math.round(92 + hashStr(key + 'm') * 48);
+          const avgFeeCents = window.TariffEngine
+            ? window.TariffEngine.hesaplaDakikadan(avgMin, this.tariffs).total_cents
+            : 3200;
+          const revCents = sessionsCount * avgFeeCents;
+
+          dailyMap.set(key, { date: key, sessions: sessionsCount, revenue_cents: revCents });
+          totalSessions += sessionsCount;
+          totalRevenue += revCents;
+          totalDurationSum += sessionsCount * avgMin;
+        }
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      }
+
+      // Yerel oturumları ilgili günlere ekle
+      matchingClosed.forEach((s) => {
+        const localDate = new Date(new Date(s.exit_at).getTime() + offsetMs).toISOString().slice(0, 10);
+        const entry = dailyMap.get(localDate) || { date: localDate, sessions: 0, revenue_cents: 0 };
+        entry.sessions += 1;
+        entry.revenue_cents += s.fee_cents || 0;
+        dailyMap.set(localDate, entry);
+        totalSessions += 1;
+        totalRevenue += s.fee_cents || 0;
+        totalDurationSum += s.duration_min || 0;
+      });
+
+      const daily = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+
+      // Gerçekçi 24 saatlik otopark doluluk eğrisi (sabah yükselir, 13-16 arası zirve, gece düşer)
+      const hourlyWeights = [
+        0.18, 0.15, 0.13, 0.12, 0.13, 0.16,
+        0.24, 0.38, 0.56, 0.68, 0.75, 0.80,
+        0.84, 0.86, 0.83, 0.78, 0.74, 0.69,
+        0.60, 0.50, 0.41, 0.33, 0.26, 0.21,
+      ];
+
+      const hourly = hourlyWeights.map((baseRate, hour) => {
+        const jitter = (hashStr(`${fromDateStr}-${hour}`) - 0.5) * 0.08;
+        const rate = Math.max(0.05, Math.min(0.96, baseRate + jitter));
+        const avgOccupied = Number((totalSlots * rate).toFixed(2));
+        return {
+          hour: hour,
+          avg_occupied: avgOccupied,
+          occupancy_rate: Number((avgOccupied / totalSlots).toFixed(4)),
+        };
+      });
+
+      return {
+        lot_id: 1,
+        period_start: fromIso,
+        period_end: toIso,
+        utc_offset_min: utcOffsetMin,
+        total_slots: totalSlots,
+        closed_sessions: totalSessions,
+        revenue_cents: totalRevenue,
+        avg_duration_min: totalSessions > 0 ? Number((totalDurationSum / totalSessions).toFixed(1)) : null,
+        daily: daily,
+        hourly: hourly,
+      };
     }
 
     /**
