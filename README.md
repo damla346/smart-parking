@@ -67,14 +67,51 @@ dosyalarına bakılır.
 
 ## Berat — İletişim
 
+Gateway dışa bakan tek backend servisidir: REST isteklerini `core`'a aktarır, Redis pub/sub
+olaylarını WebSocket üzerinden tarayıcıya yayınlar ve ANPR plaka tanıma simülasyonunu yürütür.
+Veritabanına asla dokunmaz; tüm veri ve ücret işlemleri için `clients/core_client.py` üzerinden
+`core`'a HTTP ile sorar (`USE_MOCK=true` iken `mock_core:8101` hedeflenir).
+
 ```bash
-cd services/gateway && pip install -e . && uvicorn gateway.main:app --reload --port 8000
+cd services/gateway && pip install -e ".[dev]"
+USE_MOCK=false uvicorn gateway.main:app --reload --port 8000
+# veya depo kökünden:
+USE_MOCK=false make gateway
 ```
 
-`core`'a doğrudan DB erişimi yoktur, `clients/core_client.py` üzerinden HTTP ile sorar.
-`USE_MOCK=true` iken `mock_core` (:8101) hedeflenir.
+### Uçlar
 
-<!-- Berat: kendi notlarını buraya ekle -->
+| Uç | Ne yapar |
+|---|---|
+| `GET /health` | Servis sağlık kontrolü |
+| `GET /lots` · `GET /lots/{id}/floors` · `GET /lots/{id}/occupancy` | Otopark, kat/slot ve anlık doluluk (core'a proxy) |
+| `POST /entry` | Araç girişi (`{plate, lot_id}` → `201` Session, dolu/mükerrer → `409`, otopark yok → `404`) |
+| `POST /exit` | Araç çıkışı (`{plate}` → `200` FeeBreakdown, açık oturum yok → `404`) |
+| `GET /sessions?plate=&lot_id=&from=&to=&limit=` | Giriş-çıkış kayıtları (core'a proxy) |
+| `GET /tariffs?lot_id=` | Kademeli tarife kuralları (core'a proxy) |
+| `GET /reports/summary?lot_id=&from=&to=&utc_offset_min=` | Gelir, ortalama süre ve saatlik doluluk özeti (`422` hataları aynen iletilir) |
+| `WS /ws/occupancy` | Canlı olay akışı (`lot.occupancy`, `slot.*`, `session.*`, `anpr.read_failed`) |
+| `GET /simulator/status` · `POST /simulator/start` · `POST /simulator/stop` | ANPR simülatörünü çalışma zamanında izleme ve açma/kapama |
+
+### Ayarlar (`.env`)
+
+- `USE_MOCK` (`true`/`false`): `true` iken `CORE_MOCK_URL` (`:8101`), `false` iken `CORE_URL` (`:8001`).
+- `ANPR_SIM` (`false`), `ANPR_SIM_ARALIK_SN` (`5.0`), `ANPR_SIM_LOT_ID` (`1`): `ANPR_SIM=true` ise gateway açılışında simülatör otomatik başlar, kapanışta temiz durur.
+- `CORS_ORIGINS` (varsayılan: `http://localhost:5173,http://127.0.0.1:5173,null`): virgülle ayrılmış izinli origin listesi; `"null"` değeri `web/index.html` dosyasının doğrudan `file://` ile açılabilmesi içindir.
+
+### ANPR simülatörü ve WebSocket köprüsü
+
+- **Senaryo oranları (`gateway/anpr/scenarios.py`):** %90 temiz okuma · %5 düşük güven (`< 0.55`) · %3 kısmi okuma (`?`) · %2 mükerrer plaka. Düşük güven ve kısmi okumalar reddedilip `anpr.read_failed` olayı yayınlanır; simülatör döngüsünde mükerrer girişten dönen `409` yutularak akış kesintisiz sürer.
+- **Redis → WS köprüsü (`gateway/ws/bridge.py`):** `ALL_CHANNELS` kanallarına abone olur ve mesajları zarfı bozmadan bağlı istemcilere dağıtır. Kopan istemciler yayını durdurmadan havuzdan düşürülür; Redis bağlantısı koparsa köprü ölmez, **3 sn** sonra otomatik yeniden bağlanır.
+
+### Testler ve Docker
+
+```bash
+cd services/gateway && pytest -q     # 42 test (ANPR, WS/köprü, giriş/çıkış akışı, rapor, CORS, mock)
+ruff check services/gateway
+```
+
+`services/gateway/Dockerfile` `/health` sağlık kontrolü içerir; tüm sistemi tek komutla ayağa kaldıran `docker-compose.prod.yml` (`postgres`, `redis`, dışa kapalı `core`, `gateway`, `nginx` statik `web`) gateway tarafında paketlenmiştir.
 
 ---
 

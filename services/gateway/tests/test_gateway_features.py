@@ -172,3 +172,18 @@ def test_cors_origins_ayardan_ayristirilir() -> None:
         "null",
         "http://127.0.0.1:8080",
     ]
+
+
+def test_mock_gateway_reports_summary_semaya_uygun() -> None:
+    """mock_gateway GET /reports/summary yanıtı ReportSummary şemasıyla doğrulanabilmeli (#35)."""
+    from contracts.schemas.report import ReportSummary
+    from infra.mocks.mock_gateway import app as mock_app
+
+    with TestClient(mock_app) as client:
+        yanit = client.get("/reports/summary", params={"lot_id": 1, "utc_offset_min": 180})
+        assert yanit.status_code == 200
+        model = ReportSummary.model_validate(yanit.json())
+        assert model.lot_id == 1
+        assert model.utc_offset_min == 180
+        assert len(model.daily) == 7
+        assert len(model.hourly) == 24
