@@ -15,12 +15,12 @@ import asyncio
 import contextlib
 import json
 import random
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 FIXTURES = Path(__file__).resolve().parents[2] / "contracts" / "fixtures"
@@ -71,6 +71,62 @@ def sessions(plate: str | None = None, limit: int = 50) -> Any:
 @app.get("/tariffs")
 def tariffs(lot_id: int = 1) -> Any:
     return [t for t in fixture("tariffs") if t["lot_id"] == lot_id]
+
+
+@app.get("/reports/summary")
+def reports_summary(
+    lot_id: int | None = 1,
+    from_dt: str | None = Query(default=None, alias="from"),
+    to_dt: str | None = Query(default=None, alias="to"),
+    utc_offset_min: int = 0,
+) -> Any:
+    """contracts/schemas/report.py (ReportSummary) ile uyumlu sabit mock yanıtı."""
+    bitis = datetime.now(timezone.utc).replace(microsecond=0)
+    baslangic = bitis - timedelta(days=7)
+    if from_dt:
+        with contextlib.suppress(ValueError):
+            baslangic = datetime.fromisoformat(from_dt.replace("Z", "+00:00"))
+    if to_dt:
+        with contextlib.suppress(ValueError):
+            bitis = datetime.fromisoformat(to_dt.replace("Z", "+00:00"))
+
+    gunluk_oturumlar = [118, 126, 134, 129, 142, 131, 117]
+    gunluk_gelirler = [582000, 624500, 681200, 648900, 725400, 661100, 605265]
+    daily = [
+        {
+            "date": (bitis.date() - timedelta(days=6 - i)).isoformat(),
+            "sessions": gunluk_oturumlar[i],
+            "revenue_cents": gunluk_gelirler[i],
+        }
+        for i in range(7)
+    ]
+
+    saatlik_dolu = [
+        18, 14, 11, 10, 12, 19, 34, 58, 86, 98, 104, 108,
+        106, 101, 97, 94, 99, 105, 92, 76, 61, 47, 35, 24,
+    ]
+    total_slots = 120
+    hourly = [
+        {
+            "hour": saat,
+            "avg_occupied": float(dolu),
+            "occupancy_rate": round(dolu / total_slots, 4),
+        }
+        for saat, dolu in enumerate(saatlik_dolu)
+    ]
+
+    return {
+        "lot_id": lot_id,
+        "period_start": baslangic.isoformat(),
+        "period_end": bitis.isoformat(),
+        "utc_offset_min": utc_offset_min,
+        "total_slots": total_slots,
+        "closed_sessions": sum(gunluk_oturumlar),
+        "revenue_cents": sum(gunluk_gelirler),
+        "avg_duration_min": 152.6,
+        "daily": daily,
+        "hourly": hourly,
+    }
 
 
 def _sahte_doluluk() -> dict[str, Any]:
