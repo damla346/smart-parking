@@ -102,9 +102,9 @@ Projemiz gevşek bağlı (loosely-coupled), bağımsız çalışılabilir üçl�
    - Kat yapısı, slot kodlama formatı (`K1-001` .. `K3-040`) ve sözleşme modelleri `contracts/fixtures/*.json` şemalarıyla tam uyumludur.
 
 ### 🔹 CI & Repository Notları
-* `.github/workflows/ci.yml` dosyasında `paths-filter` ile `web/**` dizini dinlenmektedir.
-* `web/package.json` içerisindeki `typecheck` (`tsc --noEmit`) ve `build` (`tsc && vite build`) komutları tam uyumlu hale getirilmiştir.
-* `web/src/vite-env.d.ts` ve `web/tsconfig.json` yapılandırması hatasızdır; CI kontrolleri yeşil geçer.
+* `.github/workflows/ci.yml` dosyasında `paths-filter` ile `web/**` ve `contracts/**` dizinleri dinlenmektedir.
+* CI `web` job'ı `node scripts/test_tariff_golden.mjs` komutunu çalıştırarak istemci tarife motorunu `contracts/fixtures/tariff_golden.json` altın dosyasına karşı doğrular (10/10 senaryo).
+* Vanilla mimariye geçiş sonrası eski React/Vite iskeleti ve `web/public/` kopyası depodan temizlenmiştir.
 
 ---
 
@@ -112,21 +112,17 @@ Projemiz gevşek bağlı (loosely-coupled), bağımsız çalışılabilir üçl�
 
 ```
 web/
-├── index.html            # Ana kontrol paneli (tek tıkla çalışabilen arayüz)
-├── package.json          # React + Vite ve derleme scriptleri
-├── tsconfig.json         # TypeScript derleyici yapılandırması
-├── vite.config.ts        # Vite yapılandırması
+├── index.html                   # Ana kontrol paneli (tek tıkla çalışabilen arayüz)
 ├── css/
-│   └── style.css         # Toz pembe, ferah ve responsive tasarım sistemi
+│   └── style.css                # Toz pembe, ferah ve responsive tasarım sistemi
 ├── js/
-│   ├── tariff.js         # Kademeli dakika bazlı ücret motoru (pricing.py eşleniği)
-│   ├── anpr.js           # TR plaka üreteci, doğrulayıcısı ve HTML bileşeni
-│   ├── store.js          # Merkezi veri deposu, doluluk takibi ve WS istemcisi
-│   └── app.js            # UI kontrolcüsü, sekme ve modal yönetim mantığı
-├── public/               # Vite derlemesi ve statik dağıtım kopyaları
-├── src/                  # React + Vite iskeleti ve TypeScript bileşenleri
-│   └── vite-env.d.ts     # Vite ortam tipleri bildirimi
-└── README.md             # Bu dokümantasyon dosyası
+│   ├── tariff.js                # Kademeli dakika bazlı ücret motoru (pricing.py eşleniği)
+│   ├── anpr.js                  # TR plaka üreteci, doğrulayıcısı ve HTML bileşeni
+│   ├── store.js                 # Merkezi veri deposu, REST/WS istemcisi ve rapor/tarife yükleyici
+│   └── app.js                   # UI kontrolcüsü, 6 sekme ve modal yönetim mantığı
+├── scripts/
+│   └── test_tariff_golden.mjs   # Tarife altın dosya testi (Node.js)
+└── README.md                    # Bu dokümantasyon dosyası
 ```
 
 ---
@@ -139,19 +135,16 @@ En hızlı yöntemdir. Herhangi bir kuruluma ihtiyaç duymadan:
 
 ### Seçenek 2: Hafif Yerel Sunucu ile Açma
 ```bash
-# Python ile:
-cd web
-python -m http.server 5173
+# Repo kökünden:
+make web
 
-# veya VS Code eklentisi ile:
-# index.html dosyasına sağ tıklayıp "Open with Live Server" seçin.
+# ya da doğrudan Python ile:
+python3 -m http.server 5173 --directory web
 ```
 
-### Seçenek 3: Vite ile Çalıştırma
+### Seçenek 3: Tarife Altın Testini Çalıştırma
 ```bash
-cd web
-npm install
-npm run dev
+node web/scripts/test_tariff_golden.mjs
 ```
 
 ### Gateway ile Test Etmek İçin:

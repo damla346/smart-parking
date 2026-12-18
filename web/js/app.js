@@ -213,7 +213,13 @@
       }
       renderSessionsTable();
     }
-    if (tabId === 'tariffs') updateTariffSimulation();
+    if (tabId === 'tariffs') {
+      if (window.ParkingStore && typeof window.ParkingStore.fetchTariffs === 'function' && window.ParkingStore.isConnected()) {
+        window.ParkingStore.fetchTariffs();
+      }
+      renderTariffSchedule();
+      updateTariffSimulation();
+    }
     if (tabId === 'reports') {
       if (!reportLoadedOnce || (window.ParkingStore && window.ParkingStore.isConnected())) {
         loadReport();
@@ -736,8 +742,88 @@
     });
 
     // Başlangıç değeri: 94 dakika (1 sa 34 dk)
+    renderTariffSchedule();
     syncTimeInputs(94);
     updateTariffSimulation(94);
+  }
+
+  function renderTariffSchedule() {
+    const tbody = document.getElementById('tariff-schedule-tbody');
+    const sourceBadge = document.getElementById('tariff-source-badge');
+    if (!tbody || !window.ParkingStore) return;
+
+    const rules = [...(window.ParkingStore.tariffs || [])].sort((a, b) => a.from_min - b.from_min);
+
+    if (sourceBadge) {
+      if (window.ParkingStore.tariffsSource === 'live') {
+        sourceBadge.textContent = 'Canlı Tarife (DB)';
+        sourceBadge.title = 'Kademeler gerçek sunucudan (GET /tariffs) yüklendi';
+      } else {
+        sourceBadge.textContent = 'Varsayılan Tarife';
+        sourceBadge.title = 'Sunucu kapalı olduğu için varsayılan sözleşme tarifesi kullanılıyor';
+      }
+    }
+
+    if (rules.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:#64748b; padding:16px;">Tanımlı tarife kademesi bulunamadı.</td></tr>';
+      return;
+    }
+
+    const badgeClasses = ['badge-tier-free', 'badge-tier-1', 'badge-tier-2', 'badge-tier-3'];
+    const priceColors = ['#059669', '#f43f5e', '#8b5cf6', '#d97706'];
+
+    tbody.innerHTML = rules
+      .map((rule, idx) => {
+        const isFree = rule.price_per_min_cents === 0;
+        const badgeCls = isFree ? 'badge-tier-free' : badgeClasses[Math.min(idx, badgeClasses.length - 1)];
+        const priceColor = isFree ? '#059669' : priceColors[Math.min(idx, priceColors.length - 1)];
+        const rangeMain =
+          rule.to_min === null || rule.to_min === undefined
+            ? `${rule.from_min}+ dk`
+            : `${rule.from_min} - ${rule.to_min} dk`;
+
+        let rangeHint = '';
+        if (rule.to_min === null || rule.to_min === undefined) {
+          rangeHint = rule.from_min >= 60 ? `(${Math.round(rule.from_min / 60)} Saat ve üzeri)` : '';
+        } else if (rule.to_min >= 120) {
+          rangeHint = rule.from_min >= 60
+            ? `(${Math.round(rule.from_min / 60)} - ${Math.round(rule.to_min / 60)} Saat)`
+            : `(${Math.round(rule.to_min / 60)} Saate kadar)`;
+        }
+
+        const perMinTl = (rule.price_per_min_cents / 100).toFixed(2);
+        const perHourTl = ((rule.price_per_min_cents * 60) / 100).toFixed(2);
+
+        let desc = 'Kademeli süre tarifesi.';
+        if (isFree) {
+          desc = `İlk ${rule.to_min || 30} dakika karşılama süresi tamamen ücretsizdir.`;
+        } else if (rule.to_min === null || rule.to_min === undefined) {
+          desc = 'Uzun süreli ve tam gün konaklamalar için açık uçlu son kademe.';
+        } else if (idx === 1) {
+          desc = `${rule.from_min}. dakikadan sonraki süreler için standart kısa süreli tarife.`;
+        } else {
+          desc = `${Math.round(rule.from_min / 60)} saati aşan kalışlar için indirimli tarife.`;
+        }
+
+        return `
+          <tr>
+            <td><span class="tariff-table-badge ${badgeCls}">${idx + 1}. Kademe</span></td>
+            <td>
+              <strong style="color:#1e1b4b;">${rangeMain}</strong>
+              ${rangeHint ? `<span style="font-size:11px; color:#64748b;">${rangeHint}</span>` : ''}
+            </td>
+            <td>
+              ${isFree
+            ? '<span style="color:#059669; font-weight:800; font-size:14px;">Ücretsiz</span>'
+            : `<strong style="color:${priceColor}; font-size:14px;">${perMinTl} ₺</strong> <span style="font-size:11px; color:#64748b;">/ dk (${rule.price_per_min_cents} kr)</span>`
+          }
+            </td>
+            <td style="color:${isFree ? '#64748b' : '#1e1b4b'}; font-weight:${isFree ? '400' : '600'};">${perHourTl} ₺ / sa</td>
+            <td style="font-size:12px; color:#475569;">${desc}</td>
+          </tr>
+        `;
+      })
+      .join('');
   }
 
   function syncTimeInputs(totalMinutes) {
@@ -1165,9 +1251,11 @@ function renderReport(report, fromDate, toDate) {
 
   // 3. Saatlik Ortalama Doluluk Grafiği (00–23)
   const hourlyChart = document.getElementById('report-hourly-chart');
+  const hourlySummary = document.getElementById('report-hourly-summary');
   if (hourlyChart) {
     if (hourly.length === 0) {
       hourlyChart.innerHTML = '<div class="empty-state compact"><div class="empty-state-desc">Bu dönem için saatlik doluluk örneği yok.</div></div>';
+      if (hourlySummary) hourlySummary.textContent = '';
     } else {
       const hourMap = new Map(hourly.map((h) => [h.hour, h]));
       const cols = [];
@@ -1187,7 +1275,15 @@ function renderReport(report, fromDate, toDate) {
           </div>
         `);
       }
-      hourlyChart.innerHTML = `<div class="hourly-bars-scroll"><div class="hourly-bars-grid">${cols.join('')}</div></div>`;
+      hourlyChart.innerHTML = `<div class="hourly-bars-grid">${cols.join('')}</div>`;
+
+      if (hourlySummary) {
+        const peak = hourly.reduce((a, b) => (b.occupancy_rate > a.occupancy_rate ? b : a), hourly[0]);
+        const calm = hourly.reduce((a, b) => (b.occupancy_rate < a.occupancy_rate ? b : a), hourly[0]);
+        hourlySummary.textContent =
+          `En yoğun: ${String(peak.hour).padStart(2, '0')}:00 (%${Math.round(peak.occupancy_rate * 100)}) · ` +
+          `En sakin: ${String(calm.hour).padStart(2, '0')}:00 (%${Math.round(calm.occupancy_rate * 100)})`;
+      }
     }
   }
 }
@@ -1437,6 +1533,8 @@ function renderAll() {
   renderFloorPlan();
   renderAnprLogTable();
   renderSessionsTable();
+  renderTariffSchedule();
+  updateTariffSimulation();
 }
 
 function setText(id, text) {

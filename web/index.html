@@ -389,7 +389,7 @@
                 <h3 class="card-title">Resmi Kademeli Ücret Tarifesi Cetveli</h3>
                 <p class="card-desc">Giriş anından itibaren uygulanan dakika bazlı kademe kuralları</p>
               </div>
-              <span class="status-tag active" style="font-size: 11px;">Aktif Tarife</span>
+              <span id="tariff-source-badge" class="status-tag active" style="font-size: 11px;">Aktif Tarife</span>
             </div>
 
             <div class="tariff-table-wrapper">
@@ -403,7 +403,7 @@
                     <th>Açıklama / Kural</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody id="tariff-schedule-tbody">
                   <tr>
                     <td>
                       <span class="tariff-table-badge badge-tier-free">1. Kademe</span>
@@ -698,6 +698,7 @@
               </div>
             </div>
             <div id="report-hourly-chart" class="hourly-chart"></div>
+            <div id="report-hourly-summary" class="hourly-summary-note"></div>
           </div>
         </div>
       </div>

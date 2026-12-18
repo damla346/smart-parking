@@ -29,6 +29,7 @@
       this.floors = [];
       this.sessions = [];
       this.tariffs = window.TariffEngine ? window.TariffEngine.DEFAULT_TARIFF_RULES : [];
+      this.tariffsSource = 'default';
       this.subscribers = new Set();
       this.cameraLogs = [];
 
@@ -50,8 +51,9 @@
       // 2. Arka planda gerçek/mock WS varsa bağlanmayı dene
       this.tryWebSocket();
 
-      // 3. Gerçek kat planını API'den çekmeyi dene
+      // 3. Gerçek kat planını ve aktif tarife kurallarını API'den çekmeyi dene
       this.fetchFloors();
+      this.fetchTariffs();
     }
 
     /**
@@ -352,6 +354,28 @@
       } catch (err) {
         console.warn('API /sessions çağrısı yapılamadı, yerel oturum kayıtları devrede:', err.message);
         return this.sessions;
+      }
+    }
+
+    /**
+     * Aktif tarife kademelerini Gateway'den çeker (GET /tariffs?lot_id=1).
+     * Sunucuya ulaşılamazsa DEFAULT_TARIFF_RULES fallback olarak kalır.
+     */
+    async fetchTariffs(lotId = 1) {
+      try {
+        const apiBase = this.getApiBaseUrl();
+        const res = await fetch(`${apiBase}/tariffs?lot_id=${encodeURIComponent(lotId)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          this.tariffs = [...data].sort((a, b) => a.from_min - b.from_min);
+          this.tariffsSource = 'live';
+          this.notifySubscribers({ event: 'tariffs.loaded', tariffs: this.tariffs });
+          return this.tariffs;
+        }
+      } catch (err) {
+        console.warn('API /tariffs çağrısı yapılamadı, varsayılan tarife kuralları devrede:', err.message);
+        return this.tariffs;
       }
     }
 
@@ -707,8 +731,9 @@
             waiting: true,
           });
 
-          // Bağlantı açıldığı gibi gerçek kat planını ve oturumları hemen çek
+          // Bağlantı açıldığı gibi gerçek kat planını ve tarife kurallarını hemen çek
           this.fetchFloors();
+          this.fetchTariffs();
 
           // 10 saniye içinde mesaj gelmezse durumu teyit et
           if (this.wsDataWatchdog) clearTimeout(this.wsDataWatchdog);
@@ -821,6 +846,7 @@
       }
       this.tryWebSocket();
       this.fetchFloors();
+      this.fetchTariffs();
     }
 
     /**
