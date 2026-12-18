@@ -11,7 +11,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from contracts.schemas.billing import TariffRule
-from core.domain.pricing import hesapla_ucret, sure_dakika
+from core.domain.errors import GecersizTarife
+from core.domain.pricing import hesapla_ucret, kurallari_dogrula, sure_dakika
 
 GIRIS = datetime(2026, 10, 19, 14, 0, 0, tzinfo=timezone.utc)
 
@@ -88,3 +89,42 @@ def test_kurallar_sirasiz_gelse_de_ayni_sonuc(dakika: int) -> None:
     assert hesapla_ucret(GIRIS, GIRIS + timedelta(minutes=dakika), karisik).total_cents == (
         sirali.total_cents
     )
+
+
+# --- Kademe zinciri doğrulaması (DECISIONS.md · 2026-12-14 · Kademe boşluğu) ---
+
+
+def _kural(baslangic: int, bitis: int | None, fiyat: int = 10) -> TariffRule:
+    return TariffRule(lot_id=1, from_min=baslangic, to_min=bitis, price_per_min_cents=fiyat)
+
+
+@pytest.mark.parametrize(
+    ("kurallar", "mesaj"),
+    [
+        ([_kural(0, 30), _kural(60, None)], "boşluk"),
+        ([_kural(10, None)], "boşluk"),  # 0. dakikadan başlamıyor
+        ([_kural(0, 60), _kural(30, None)], "çakışma"),
+        ([_kural(0, None), _kural(30, None)], "son kademe değil"),
+        ([_kural(0, 30), _kural(30, 30), _kural(30, None)], "büyük olmalı"),
+    ],
+)
+def test_bozuk_tarife_reddedilir(kurallar: list[TariffRule], mesaj: str) -> None:
+    with pytest.raises(GecersizTarife, match=mesaj):
+        hesapla_ucret(GIRIS, GIRIS + timedelta(minutes=90), kurallar)
+
+
+def test_bozuk_tarife_sifir_dakikada_da_reddedilir() -> None:
+    """Hata oturum süresine bağlı olmamalı; yoksa sorun yalnız bazı çıkışlarda görünür."""
+    with pytest.raises(GecersizTarife):
+        hesapla_ucret(GIRIS, GIRIS, [_kural(0, 30), _kural(60, None)])
+
+
+def test_kapali_uclu_tarife_gecerli_ve_sonu_ucretsiz() -> None:
+    """Son kademe kapalı uçluysa zincir yine geçerli; sonrasındaki dakikalar ücretsiz."""
+    sonuc = hesapla_ucret(GIRIS, GIRIS + timedelta(minutes=50), [_kural(0, 30, 10)])
+    assert sonuc.total_cents == 300
+
+
+def test_gecerli_tarifeler_dogrulamadan_gecer() -> None:
+    assert kurallari_dogrula(list(reversed(TARIFE))) == TARIFE
+    assert kurallari_dogrula([]) == []
