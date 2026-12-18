@@ -13,11 +13,11 @@ Denge tahminle değil akışla sağlanır — gerekçe: YOL_HARITASI.md §11.
 
 | # | Görev | Gün | Kimler alabilir | Alan | Durum |
 |--:|---|--:|---|---|---|
-| 1 | `infra/seed/seed_data.py` + demo verisi | 2 | Damla · Berat | Damla | PR'da |
-| 2 | `tests/e2e/test_full_flow.py` uçtan uca senaryo | 2 | Berat · Damla | Damla | PR bekliyor |
-| 3 | Rapor sorguları (`core/reports.py`) | 2 | Damla · Berat | Damla | PR bekliyor |
-| 4 | `web/` rapor ekranı (tarife ekranı PR #6'da geldi) | 2 | Esra · Berat | — | açık |
-| 5 | `docker-compose.prod.yml` + paketleme | 1 | Berat · Damla | — | açık |
-| 6 | README tamamlama + sunum/demo | 1 | Herkes | — | açık |
+| 1 | `infra/seed/seed_data.py` + demo verisi | 2 | Damla · Berat | Damla | bitti (#13) |
+| 2 | `tests/e2e/test_full_flow.py` uçtan uca senaryo | 2 | Berat · Damla | Damla | bitti (#19) |
+| 3 | Rapor sorguları (`core/reports.py`) | 2 | Damla · Berat | Damla | bitti (#17) |
+| 4 | `web/` rapor ekranı (tarife ekranı PR #6'da geldi) | 2 | Esra · Berat | Esra | bitti (#28) |
+| 5 | `docker-compose.prod.yml` + paketleme | 1 | Berat · Damla | Berat · Damla | bitti (#18, #29) |
+| 6 | README tamamlama + sunum/demo | 1 | Herkes | Damla | README bu PR'da; sunum ekipçe |
 
 **Toplam 10 gün** ÷ 3 ≈ 3.3 kişi başı.

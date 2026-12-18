@@ -47,7 +47,12 @@ Varsayım: ücret hesabının **tek kaynağı `services/core/core/domain/pricing
 döndürdüğünü kilitleyen bir test olmadan kopya tutulmaz — alternatifi
 `POST /tariffs/quote` ucunu tüketmek. Gerekçe: `pricing.py`'de tavan ücret ve kademe
 boşluğu halen açık; iki motor ayrışırsa ekranla veritabanı farklı toplam gösterir.
-Yazan: Damla · Durum: doğrulanacak
+Doğrulama (2026-12-18): kopya tutuldu ve altın dosyayla kilitli — `test_tariff_golden.mjs`
+CI'ın web job'ında koşuyor (#29), tarayıcıda 10/10 geçti. Canlı modda çıkış ücreti
+`/exit` yanıtından, yani core'dan geliyor; `tariff.js` yalnız simülasyon, tarife konsolu ve
+"şu ana kadarki ücret" tahmininde kullanılıyor. Açık kalan: web kuralları `/tariffs`'ten
+çekmiyor, `DEFAULT_TARIFF_RULES` kullanıyor — DB'deki tarife değişirse yalnız tahminler eskir.
+Yazan: Damla · Durum: onaylandı
 
 ## 2026-11-09 · Mükerrer giriş: reddedilir
 Varsayım: açık oturumu olan bir plaka — hangi otoparkta olursa olsun — tekrar giriş
@@ -63,7 +68,10 @@ Uygulama:
   aynı anda gelen iki istekten yalnız biri geçer (migration `a3c1f0e2b7d4`).
 - Gateway 409'u istemciye olduğu gibi iletir; kendi başına oturum kapatmaz.
 Bu karar önceki "eskisi otomatik kapanır" şablonunun yerine geçer; core'da uygulandı (PR #10).
-Yazan: Damla · Durum: doğrulanacak
+Doğrulama (2026-12-18, Postgres): başka otoparka aynı plaka → 409, slot ve oturum yazılmadı;
+aynı plaka aynı anda 10 istek → 1 × 201, 9 × 409, DB'de tek açık oturum. Gateway 409'u aynen
+iletiyor (e2e testi), ANPR simülatörü mükerrer okumada 409'u yutup oturuma dokunmuyor.
+Yazan: Damla · Durum: onaylandı
 
 ## 2026-12-14 · Kademe boşluğu: tarife reddedilir
 Varsayım: bir otoparkın tarife kademeleri **0. dakikadan başlayan kesintisiz bir zincir**
@@ -76,10 +84,14 @@ aylarca fark ettirmeden gelir kaybettirir; çıkışı reddetmek hatayı ilk ara
 Son kademe kapalı uçluysa (ör. yalnız 0-30) zincir geçerlidir, sonrası ücretsizdir.
 Not: `web/js/tariff.js` bu doğrulamayı yapmıyor; geçerli tarifelerde iki motor aynı
 kuruşu verir (altın dosya), yalnız bozuk tarifede ekran hata yerine bir tutar gösterir.
-Yazan: Damla · Durum: doğrulanacak
+Doğrulama (2026-12-18, Postgres): 0-30 ve 60-… kademeli otoparkta çıkış → 409 "Tarife
+kademelerinde boşluk…"; oturum açık, ödeme yok, slot dolu kaldı. Geçerli tarifede çıkış 200.
+Yazan: Damla · Durum: onaylandı
 
 ## 2026-12-14 · Günlük tavan ücret: yok
 Varsayım: oturum ücretine **günlük ya da toplam tavan uygulanmaz**; gece tarifesi ve hafta
 sonu çarpanı da yok. Şartname yalnız "dakikalık kademeli ücret tarifesi" istiyor; uzun
 kalışlar zaten en ucuz açık uçlu kademeden (20 kr/dk) ücretlenir.
-Yazan: Damla · Durum: doğrulanacak
+Doğrulama (2026-12-18): varsayılan tarifede 1 gün 363,00 TL, 3 gün 939,00 TL — fark tam
+2 × 1440 dk × 20 kr, tavan uygulanmıyor.
+Yazan: Damla · Durum: onaylandı
