@@ -69,5 +69,22 @@ class CoreClient:
         """Oturumu kapatır ve ücret dökümünü döndürür (tarife motoru core'da)."""
         return await self._post("/tariffs/quote", session_id=session_id)
 
+    async def reports_summary(
+        self,
+        *,
+        lot_id: int | None = None,
+        from_: str | None = None,
+        to: str | None = None,
+        utc_offset_min: int = 0,
+    ) -> Any:
+        """Gelir, ortalama süre ve saatlik doluluk raporunu core'dan çeker."""
+        params: dict[str, Any] = {
+            "lot_id": lot_id,
+            "from": from_,
+            "to": to,
+            "utc_offset_min": utc_offset_min,
+        }
+        return await self._get("/reports/summary", **params)
+
 
 core = CoreClient()

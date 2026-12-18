@@ -133,6 +133,26 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/TariffRule" }
 
+  /reports/summary:
+    get:
+      summary: Gelir, ortalama süre ve saatlik doluluk özeti
+      parameters:
+        - { name: lot_id, in: query, schema: { type: integer } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - name: utc_offset_min
+          in: query
+          schema: { type: integer, default: 0, minimum: -720, maximum: 840 }
+          description: Günlük/saatlik kırılım için UTC sapması (Türkiye için 180)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportSummary" }
+        "422":
+          description: Geçersiz tarih aralığı (boş veya 31 günden uzun)
+
 components:
   schemas:
     Lot:
@@ -225,3 +245,36 @@ components:
               minutes: { type: integer }
               price_per_min_cents: { type: integer }
               subtotal_cents: { type: integer }
+
+    DailyRevenue:
+      type: object
+      properties:
+        date: { type: string, format: date }
+        sessions: { type: integer }
+        revenue_cents: { type: integer }
+
+    HourlyOccupancy:
+      type: object
+      properties:
+        hour: { type: integer, minimum: 0, maximum: 23 }
+        avg_occupied: { type: number, format: float }
+        occupancy_rate: { type: number, format: float }
+
+    ReportSummary:
+      type: object
+      description: Rapor ekranı özeti (contracts/schemas/report.py)
+      properties:
+        lot_id: { type: integer, nullable: true }
+        period_start: { type: string, format: date-time }
+        period_end: { type: string, format: date-time }
+        utc_offset_min: { type: integer }
+        total_slots: { type: integer }
+        closed_sessions: { type: integer }
+        revenue_cents: { type: integer }
+        avg_duration_min: { type: number, format: float, nullable: true }
+        daily:
+          type: array
+          items: { $ref: "#/components/schemas/DailyRevenue" }
+        hourly:
+          type: array
+          items: { $ref: "#/components/schemas/HourlyOccupancy" }
